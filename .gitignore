@@ -1,0 +1,10 @@
+/target
+/crates/hush-ebpf/target
+.DS_Store
+# signing material never belongs in the repo
+*.p8
+*.p12
+*.cer
+*.provisionprofile
+*.mobileprovision
+/macos/Signing.local.xcconfig

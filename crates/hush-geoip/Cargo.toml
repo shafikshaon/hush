@@ -1,0 +1,10 @@
+[package]
+name = "hush-geoip"
+description = "Pluggable IP to location lookup."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

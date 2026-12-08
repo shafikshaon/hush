@@ -1,0 +1,10 @@
+[package]
+name = "hush-ebpf"
+description = "Hush kernel-side eBPF programs"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only"
+publish = false
+
+# Standalone: not part of the proprietary workspace.
+[workspace]

@@ -1,0 +1,10 @@
+[package]
+name = "hush-plugin-api"
+description = "Extension point for a future connection-explanation plugin."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "hush-dns"
+description = "Encrypted upstream resolver, lookup log and hostname attribution."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

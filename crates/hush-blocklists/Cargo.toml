@@ -1,0 +1,10 @@
+[package]
+name = "hush-blocklists"
+description = "Blocklist fetching, parsing and scheduled updates."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

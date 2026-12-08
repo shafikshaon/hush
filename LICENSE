@@ -1,0 +1,7 @@
+Copyright (c) 2026 the Hush authors. All rights reserved.
+
+This software is proprietary and confidential. No permission is granted to
+use, copy, modify, or distribute it except under a separate written agreement.
+
+Exception: crates/hush-ebpf is licensed under GPL-2.0-only; see
+crates/hush-ebpf/LICENSE.
