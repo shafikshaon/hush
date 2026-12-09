@@ -9,8 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::model::{
-    Action, CodeId, DirectionMatch, OwnerMatch, PortRange, Priority, ProcessKey, ProcessMatcher,
-    RemoteMatcher, Rule, RuleId, protocol,
+    Action, CodeId, DirectionMatch, OwnerMatch, PortRange, Priority, ProcessKey, ProcessMatcher, RemoteMatcher, Rule, RuleId, protocol,
 };
 use crate::net::{IpNet, range_to_nets};
 
@@ -47,10 +46,7 @@ pub enum LsrulesError {
 fn strings(v: &Value) -> Vec<String> {
     match v {
         Value::String(s) => vec![s.clone()],
-        Value::Array(a) => a
-            .iter()
-            .filter_map(|x| x.as_str().map(str::to_owned))
-            .collect(),
+        Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect(),
         _ => Vec::new(),
     }
 }
@@ -65,9 +61,7 @@ pub fn parse_addresses(v: &Value, warnings: &mut Vec<String>) -> Vec<IpNet> {
                     (Ok(a), Ok(b)) => {
                         let nets = range_to_nets(a, b);
                         if nets.is_empty() {
-                            warnings.push(format!(
-                                "address range {part:?} is reversed or mixes IPv4 and IPv6"
-                            ));
+                            warnings.push(format!("address range {part:?} is reversed or mixes IPv4 and IPv6"));
                         }
                         out.extend(nets);
                     }
@@ -94,14 +88,8 @@ fn parse_process(s: &str) -> ProcessMatcher {
 fn parse_key(s: &str) -> ProcessKey {
     match s.strip_prefix("identifier.") {
         Some(rest) => match rest.split_once('/') {
-            Some((team, id)) => ProcessKey::Code(CodeId {
-                team: Some(team.into()),
-                signing_id: id.into(),
-            }),
-            None => ProcessKey::Code(CodeId {
-                team: None,
-                signing_id: rest.into(),
-            }),
+            Some((team, id)) => ProcessKey::Code(CodeId { team: Some(team.into()), signing_id: id.into() }),
+            None => ProcessKey::Code(CodeId { team: None, signing_id: rest.into() }),
         },
         None => ProcessKey::Path(s.into()),
     }
@@ -110,14 +98,8 @@ fn parse_key(s: &str) -> ProcessKey {
 fn key_text(k: &ProcessKey) -> String {
     match k {
         ProcessKey::Path(p) => p.to_string(),
-        ProcessKey::Code(CodeId {
-            team: Some(t),
-            signing_id,
-        }) => format!("identifier.{t}/{signing_id}"),
-        ProcessKey::Code(CodeId {
-            team: None,
-            signing_id,
-        }) => format!("identifier.{signing_id}"),
+        ProcessKey::Code(CodeId { team: Some(t), signing_id }) => format!("identifier.{t}/{signing_id}"),
+        ProcessKey::Code(CodeId { team: None, signing_id }) => format!("identifier.{signing_id}"),
     }
 }
 
@@ -127,10 +109,7 @@ fn parse_ports(s: &str) -> Option<PortRange> {
         return Some(PortRange::ANY);
     }
     match s.split_once('-') {
-        Some((a, b)) => Some(PortRange {
-            first: a.trim().parse().ok()?,
-            last: b.trim().parse().ok()?,
-        }),
+        Some((a, b)) => Some(PortRange { first: a.trim().parse().ok()?, last: b.trim().parse().ok()? }),
         None => s.parse().ok().map(PortRange::single),
     }
 }
@@ -153,11 +132,7 @@ fn parse_protocol(v: &Value) -> Option<u8> {
     }
 }
 
-fn parse_rule(
-    obj: &Map<String, Value>,
-    index: usize,
-    warnings: &mut Vec<String>,
-) -> Option<(Rule, String)> {
+fn parse_rule(obj: &Map<String, Value>, index: usize, warnings: &mut Vec<String>) -> Option<(Rule, String)> {
     let at = |m: String| format!("rule {}: {m}", index + 1);
     let remote = if let Some(v) = obj.get("remote-addresses") {
         let nets = parse_addresses(v, warnings);
@@ -193,11 +168,7 @@ fn parse_rule(
             return None;
         }
     };
-    let direction = match obj
-        .get("direction")
-        .and_then(Value::as_str)
-        .unwrap_or("outgoing")
-    {
+    let direction = match obj.get("direction").and_then(Value::as_str).unwrap_or("outgoing") {
         "incoming" => DirectionMatch::Incoming,
         "outgoing" => DirectionMatch::Outgoing,
         other => {
@@ -207,12 +178,7 @@ fn parse_rule(
     };
     let ports = match obj.get("ports") {
         None => PortRange::ANY,
-        Some(v) => match v
-            .as_str()
-            .map(str::to_owned)
-            .or_else(|| v.as_u64().map(|n| n.to_string()))
-            .and_then(|s| parse_ports(&s))
-        {
+        Some(v) => match v.as_str().map(str::to_owned).or_else(|| v.as_u64().map(|n| n.to_string())).and_then(|s| parse_ports(&s)) {
             Some(p) => p,
             None => {
                 warnings.push(at(format!("bad ports {v}")));
@@ -232,10 +198,7 @@ fn parse_rule(
     };
     let rule = Rule {
         id: RuleId(0),
-        enabled: !obj
-            .get("disabled")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        enabled: !obj.get("disabled").and_then(Value::as_bool).unwrap_or(false),
         group: None,
         profile: None,
         process: parse_process(obj.get("process").and_then(Value::as_str).unwrap_or("any")),
@@ -246,20 +209,10 @@ fn parse_rule(
         ports,
         protocol,
         action,
-        priority: if obj.get("priority").and_then(Value::as_str) == Some("high") {
-            Priority::High
-        } else {
-            Priority::Regular
-        },
+        priority: if obj.get("priority").and_then(Value::as_str) == Some("high") { Priority::High } else { Priority::Regular },
         expires_at: None,
     };
-    Some((
-        rule,
-        obj.get("notes")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
-    ))
+    Some((rule, obj.get("notes").and_then(Value::as_str).unwrap_or("").to_owned()))
 }
 
 /// Parses an `.lsrules` document.
@@ -269,16 +222,8 @@ pub fn parse(text: &str) -> Result<LsrulesFile, LsrulesError> {
         return Err(LsrulesError::NotObject);
     };
     let mut f = LsrulesFile {
-        name: top
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
-        description: top
-            .get("description")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
+        name: top.get("name").and_then(Value::as_str).unwrap_or("").to_owned(),
+        description: top.get("description").and_then(Value::as_str).unwrap_or("").to_owned(),
         ..LsrulesFile::default()
     };
     if let Some(Value::Array(rules)) = top.get("rules") {
@@ -293,14 +238,8 @@ pub fn parse(text: &str) -> Result<LsrulesFile, LsrulesError> {
             }
         }
     }
-    f.denied_domains = top
-        .get("denied-remote-domains")
-        .map(strings)
-        .unwrap_or_default();
-    f.denied_hosts = top
-        .get("denied-remote-hosts")
-        .map(strings)
-        .unwrap_or_default();
+    f.denied_domains = top.get("denied-remote-domains").map(strings).unwrap_or_default();
+    f.denied_hosts = top.get("denied-remote-hosts").map(strings).unwrap_or_default();
     if let Some(v) = top.get("denied-remote-addresses") {
         let mut w = Vec::new();
         f.denied_networks = parse_addresses(v, &mut w);
@@ -319,18 +258,12 @@ pub fn export(name: &str, description: &str, rules: &[(Rule, String)]) -> (Strin
             ProcessMatcher::Any => "any".to_owned(),
             ProcessMatcher::Key(k) => key_text(k),
             ProcessMatcher::Group(g) => {
-                warnings.push(format!(
-                    "rule {}: application group {} exported as \"any\"",
-                    r.id.0, g.0
-                ));
+                warnings.push(format!("rule {}: application group {} exported as \"any\"", r.id.0, g.0));
                 "any".to_owned()
             }
         };
         if r.owner != OwnerMatch::Any {
-            warnings.push(format!(
-                "rule {}: process owner is not part of the format",
-                r.id.0
-            ));
+            warnings.push(format!("rule {}: process owner is not part of the format", r.id.0));
         }
         if r.expires_at.is_some() {
             warnings.push(format!("rule {}: expiry is not part of the format", r.id.0));
@@ -366,15 +299,7 @@ pub fn export(name: &str, description: &str, rules: &[(Rule, String)]) -> (Strin
                 o.insert("remote-hosts".into(), json!(h));
             }
             RemoteMatcher::Addresses(a) => {
-                o.insert(
-                    "remote-addresses".into(),
-                    json!(
-                        a.iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ),
-                );
+                o.insert("remote-addresses".into(), json!(a.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")));
             }
         }
         o.insert(
@@ -392,11 +317,7 @@ pub fn export(name: &str, description: &str, rules: &[(Rule, String)]) -> (Strin
             o.insert("disabled".into(), json!(true));
         }
         if r.ports != PortRange::ANY {
-            let p = if r.ports.first == r.ports.last {
-                r.ports.first.to_string()
-            } else {
-                format!("{}-{}", r.ports.first, r.ports.last)
-            };
+            let p = if r.ports.first == r.ports.last { r.ports.first.to_string() } else { format!("{}-{}", r.ports.first, r.ports.last) };
             o.insert("ports".into(), json!(p));
         }
         if let Some(p) = r.protocol {
@@ -418,10 +339,7 @@ pub fn export(name: &str, description: &str, rules: &[(Rule, String)]) -> (Strin
         }
     }
     let doc = json!({ "name": name, "description": description, "rules": out });
-    (
-        serde_json::to_string_pretty(&doc).unwrap_or_default(),
-        warnings,
-    )
+    (serde_json::to_string_pretty(&doc).unwrap_or_default(), warnings)
 }
 
 #[cfg(test)]
@@ -441,16 +359,8 @@ mod tests {
         let (r, _) = &f.rules[0];
         assert_eq!(r.action, Action::Allow);
         assert_eq!(r.direction, DirectionMatch::Outgoing);
-        assert_eq!(
-            r.remote,
-            RemoteMatcher::Hosts(vec!["sw-update.obdev.at".into()])
-        );
-        assert_eq!(
-            r.process,
-            ProcessMatcher::Key(ProcessKey::Path(
-                "/Applications/LaunchBar.app/Contents/MacOS/LaunchBar".into()
-            ))
-        );
+        assert_eq!(r.remote, RemoteMatcher::Hosts(vec!["sw-update.obdev.at".into()]));
+        assert_eq!(r.process, ProcessMatcher::Key(ProcessKey::Path("/Applications/LaunchBar.app/Contents/MacOS/LaunchBar".into())));
     }
 
     #[test]
@@ -466,34 +376,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(f.denied_domains.len(), 2);
-        assert_eq!(
-            f.denied_networks.len(),
-            3,
-            "an unaligned two-address range is two /32s"
-        );
+        assert_eq!(f.denied_networks.len(), 3, "an unaligned two-address range is two /32s");
         assert_eq!(f.rules.len(), 2);
         assert_eq!(f.warnings.len(), 1, "bpf is reported: {:?}", f.warnings);
         let (r, _) = &f.rules[0];
         assert_eq!(
             r.process,
-            ProcessMatcher::Key(ProcessKey::Code(CodeId {
-                team: Some("TEAM123".into()),
-                signing_id: "com.example.app".into()
-            }))
+            ProcessMatcher::Key(ProcessKey::Code(CodeId { team: Some("TEAM123".into()), signing_id: "com.example.app".into() }))
         );
         assert_eq!(r.via, Some(ProcessKey::Path("/sbin/ping".into())));
         assert_eq!(
             (r.ports, r.protocol, r.priority, r.enabled, r.direction),
-            (
-                PortRange {
-                    first: 100,
-                    last: 200
-                },
-                Some(17),
-                Priority::High,
-                false,
-                DirectionMatch::Incoming
-            )
+            (PortRange { first: 100, last: 200 }, Some(17), Priority::High, false, DirectionMatch::Incoming)
         );
         assert_eq!(f.rules[1].0.action, Action::Allow);
         assert_eq!(f.rules[1].0.ports, PortRange::single(443));
@@ -502,31 +396,13 @@ mod tests {
 
     #[test]
     fn export_then_import_round_trips() {
-        let mut both = Rule::new(
-            1,
-            Action::Deny,
-            RemoteMatcher::Domains(vec!["example.com".into()]),
-        );
+        let mut both = Rule::new(1, Action::Deny, RemoteMatcher::Domains(vec!["example.com".into()]));
         both.direction = DirectionMatch::Both;
-        both.ports = PortRange {
-            first: 1,
-            last: 1024,
-        };
+        both.ports = PortRange { first: 1, last: 1024 };
         both.protocol = Some(protocol::TCP);
-        let mut app = Rule::new(
-            2,
-            Action::Allow,
-            RemoteMatcher::Addresses(vec!["10.0.0.0/8".parse().unwrap()]),
-        );
-        app.process = ProcessMatcher::Key(ProcessKey::Code(CodeId {
-            team: Some("T".into()),
-            signing_id: "com.x".into(),
-        }));
-        let (text, warnings) = export(
-            "n",
-            "d",
-            &[(both, "note".into()), (app.clone(), String::new())],
-        );
+        let mut app = Rule::new(2, Action::Allow, RemoteMatcher::Addresses(vec!["10.0.0.0/8".parse().unwrap()]));
+        app.process = ProcessMatcher::Key(ProcessKey::Code(CodeId { team: Some("T".into()), signing_id: "com.x".into() }));
+        let (text, warnings) = export("n", "d", &[(both, "note".into()), (app.clone(), String::new())]);
         assert!(warnings.is_empty());
         let back = parse(&text).unwrap();
         assert_eq!(back.rules.len(), 3, "the bidirectional rule becomes two");

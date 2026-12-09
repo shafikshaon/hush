@@ -48,16 +48,12 @@ impl std::fmt::Debug for MmdbGeo {
 impl MmdbGeo {
     /// Opens a database file.
     pub fn open(path: &Path) -> Result<Self, String> {
-        maxminddb::Reader::open_readfile(path)
-            .map(|reader| MmdbGeo { reader })
-            .map_err(|e| e.to_string())
+        maxminddb::Reader::open_readfile(path).map(|reader| MmdbGeo { reader }).map_err(|e| e.to_string())
     }
 
     /// Loads a database from bytes.
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, String> {
-        maxminddb::Reader::from_source(bytes)
-            .map(|reader| MmdbGeo { reader })
-            .map_err(|e| e.to_string())
+        maxminddb::Reader::from_source(bytes).map(|reader| MmdbGeo { reader }).map_err(|e| e.to_string())
     }
 }
 
@@ -65,20 +61,11 @@ impl MmdbGeo {
 pub fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(a) => {
-            !(a.is_private()
-                || a.is_loopback()
-                || a.is_link_local()
-                || a.is_multicast()
-                || a.is_broadcast()
-                || a.is_unspecified())
+            !(a.is_private() || a.is_loopback() || a.is_link_local() || a.is_multicast() || a.is_broadcast() || a.is_unspecified())
         }
         IpAddr::V6(a) => {
             let first = a.segments()[0];
-            !(a.is_loopback()
-                || a.is_multicast()
-                || a.is_unspecified()
-                || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80)
+            !(a.is_loopback() || a.is_multicast() || a.is_unspecified() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80)
         }
     }
 }
@@ -111,31 +98,17 @@ mod tests {
 
     #[test]
     fn private_addresses_have_no_location() {
-        for ip in [
-            "10.0.0.1",
-            "192.168.1.1",
-            "127.0.0.1",
-            "fe80::1",
-            "fd00::1",
-            "::1",
-            "224.0.0.251",
-        ] {
+        for ip in ["10.0.0.1", "192.168.1.1", "127.0.0.1", "fe80::1", "fd00::1", "::1", "224.0.0.251"] {
             assert!(!is_public(ip.parse().unwrap()), "{ip}");
         }
         assert!(is_public("9.9.9.9".parse().unwrap()));
         assert!(is_public("2620:fe::fe".parse().unwrap()));
-        assert_eq!(
-            NoGeo.lookup("9.9.9.9".parse().unwrap()),
-            Location::default()
-        );
+        assert_eq!(NoGeo.lookup("9.9.9.9".parse().unwrap()), Location::default());
     }
 
     #[test]
     fn bad_database_is_an_error() {
         assert!(MmdbGeo::from_bytes(vec![1, 2, 3]).is_err());
-        assert_eq!(
-            dbip_city_lite_url(2026, 12),
-            "https://download.db-ip.com/free/dbip-city-lite-2026-12.mmdb.gz"
-        );
+        assert_eq!(dbip_city_lite_url(2026, 12), "https://download.db-ip.com/free/dbip-city-lite-2026-12.mmdb.gz");
     }
 }

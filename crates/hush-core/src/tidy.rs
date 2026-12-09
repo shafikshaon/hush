@@ -6,10 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::engine::validate_rule;
-use crate::model::{
-    Action, DirectionMatch, OwnerMatch, Priority, ProcessMatcher, RemoteMatcher, Rule, RuleId,
-    UnixTime, protocol,
-};
+use crate::model::{Action, DirectionMatch, OwnerMatch, Priority, ProcessMatcher, RemoteMatcher, Rule, RuleId, UnixTime, protocol};
 use crate::name;
 use crate::net::IpNet;
 use crate::records::RuleRecord;
@@ -45,16 +42,8 @@ pub const UNUSED_AFTER_SECS: u64 = 30 * 86_400;
 
 fn remote_covers(outer: &RemoteMatcher, inner: &RemoteMatcher) -> bool {
     use RemoteMatcher::*;
-    let norm = |v: &Vec<String>| {
-        v.iter()
-            .filter_map(|n| name::normalize(n).ok())
-            .collect::<Vec<_>>()
-    };
-    let net_in = |n: &IpNet, outer: &[IpNet]| {
-        outer
-            .iter()
-            .any(|o| o.prefix_len() <= n.prefix_len() && o.contains(n.network()))
-    };
+    let norm = |v: &Vec<String>| v.iter().filter_map(|n| name::normalize(n).ok()).collect::<Vec<_>>();
+    let net_in = |n: &IpNet, outer: &[IpNet]| outer.iter().any(|o| o.prefix_len() <= n.prefix_len() && o.contains(n.network()));
     match (outer, inner) {
         (Any, _) => true,
         (LocalNetwork, LocalNetwork | Bonjour | Broadcast) => true,
@@ -102,8 +91,7 @@ pub fn covers(outer: &Rule, inner: &Rule) -> bool {
 fn may_overlap(a: &Rule, b: &Rule) -> bool {
     let dirs = !matches!(
         (a.direction, b.direction),
-        (DirectionMatch::Outgoing, DirectionMatch::Incoming)
-            | (DirectionMatch::Incoming, DirectionMatch::Outgoing)
+        (DirectionMatch::Outgoing, DirectionMatch::Incoming) | (DirectionMatch::Incoming, DirectionMatch::Outgoing)
     );
     let ports = a.ports.first <= b.ports.last && b.ports.first <= a.ports.last;
     let proto = a.protocol.is_none() || b.protocol.is_none() || a.protocol == b.protocol;
@@ -134,40 +122,18 @@ fn same_conditions_except_remote(a: &Rule, b: &Rule) -> bool {
 /// Analyses rules. `now` decides which rules are old enough to count as unused.
 pub fn analyze(records: &[RuleRecord], now: UnixTime) -> Vec<Finding> {
     let mut out = Vec::new();
-    let rules: Vec<&Rule> = records
-        .iter()
-        .map(|r| &r.rule)
-        .filter(|r| r.enabled)
-        .collect();
+    let rules: Vec<&Rule> = records.iter().map(|r| &r.rule).filter(|r| r.enabled).collect();
 
     for r in &rules {
         if let Err(e) = validate_rule(r) {
-            out.push(Finding {
-                kind: FindingKind::Invalid,
-                rules: vec![r.id],
-                message: e.to_string(),
-            });
-        } else if r.ports != crate::model::PortRange::ANY
-            && matches!(r.protocol, Some(p) if p != protocol::TCP && p != protocol::UDP)
-        {
-            out.push(Finding {
-                kind: FindingKind::Invalid,
-                rules: vec![r.id],
-                message: "port limits only apply to TCP and UDP".into(),
-            });
+            out.push(Finding { kind: FindingKind::Invalid, rules: vec![r.id], message: e.to_string() });
+        } else if r.ports != crate::model::PortRange::ANY && matches!(r.protocol, Some(p) if p != protocol::TCP && p != protocol::UDP) {
+            out.push(Finding { kind: FindingKind::Invalid, rules: vec![r.id], message: "port limits only apply to TCP and UDP".into() });
         } else if r.via.is_some() && r.process == ProcessMatcher::Any {
-            out.push(Finding {
-                kind: FindingKind::Invalid,
-                rules: vec![r.id],
-                message: "a \"via\" rule needs a specific program".into(),
-            });
+            out.push(Finding { kind: FindingKind::Invalid, rules: vec![r.id], message: "a \"via\" rule needs a specific program".into() });
         }
     }
-    let valid: Vec<&Rule> = rules
-        .iter()
-        .copied()
-        .filter(|r| validate_rule(r).is_ok())
-        .collect();
+    let valid: Vec<&Rule> = rules.iter().copied().filter(|r| validate_rule(r).is_ok()).collect();
 
     for a in &valid {
         for b in &valid {
@@ -182,28 +148,15 @@ pub fn analyze(records: &[RuleRecord], now: UnixTime) -> Vec<Finding> {
                         Action::Allow => 1,
                         Action::Ask => 0,
                     };
-                    (rank(b.action), std::cmp::Reverse(b.id.0))
-                        > (rank(a.action), std::cmp::Reverse(a.id.0))
+                    (rank(b.action), std::cmp::Reverse(b.id.0)) > (rank(a.action), std::cmp::Reverse(a.id.0))
                 });
             if b_always_wins {
-                let kind = if a.action == b.action {
-                    FindingKind::Redundant
-                } else {
-                    FindingKind::Shadowed
-                };
-                out.push(Finding {
-                    kind,
-                    rules: vec![a.id, b.id],
-                    message: format!("rule {} always takes precedence", b.id.0),
-                });
+                let kind = if a.action == b.action { FindingKind::Redundant } else { FindingKind::Shadowed };
+                out.push(Finding { kind, rules: vec![a.id, b.id], message: format!("rule {} always takes precedence", b.id.0) });
                 break;
             }
             // Same action, and no rule with another action could match any of a's connections.
-            if a.action == b.action
-                && !valid
-                    .iter()
-                    .any(|c| c.action != a.action && may_overlap(a, c))
-            {
+            if a.action == b.action && !valid.iter().any(|c| c.action != a.action && may_overlap(a, c)) {
                 out.push(Finding {
                     kind: FindingKind::Redundant,
                     rules: vec![a.id, b.id],
@@ -227,21 +180,11 @@ pub fn analyze(records: &[RuleRecord], now: UnixTime) -> Vec<Finding> {
     let mut grouped: Vec<Vec<RuleId>> = Vec::new();
     let mut taken = std::collections::BTreeSet::new();
     for (i, a) in valid.iter().enumerate() {
-        if taken.contains(&a.id)
-            || !matches!(
-                a.remote,
-                RemoteMatcher::Domains(_) | RemoteMatcher::Hosts(_) | RemoteMatcher::Addresses(_)
-            )
-        {
+        if taken.contains(&a.id) || !matches!(a.remote, RemoteMatcher::Domains(_) | RemoteMatcher::Hosts(_) | RemoteMatcher::Addresses(_)) {
             continue;
         }
         let group: Vec<RuleId> = std::iter::once(a.id)
-            .chain(
-                valid[i + 1..]
-                    .iter()
-                    .filter(|b| !taken.contains(&b.id) && same_conditions_except_remote(a, b))
-                    .map(|b| b.id),
-            )
+            .chain(valid[i + 1..].iter().filter(|b| !taken.contains(&b.id) && same_conditions_except_remote(a, b)).map(|b| b.id))
             .collect();
         if group.len() > 1 {
             taken.extend(group.iter().copied());
@@ -251,10 +194,7 @@ pub fn analyze(records: &[RuleRecord], now: UnixTime) -> Vec<Finding> {
     for g in grouped {
         out.push(Finding {
             kind: FindingKind::Merge,
-            message: format!(
-                "{} rules differ only in their remote and could be one rule",
-                g.len()
-            ),
+            message: format!("{} rules differ only in their remote and could be one rule", g.len()),
             rules: g,
         });
     }
@@ -268,31 +208,19 @@ mod tests {
     use crate::records::{RuleMeta, RuleOrigin};
 
     fn rec(rule: Rule) -> RuleRecord {
-        RuleRecord {
-            rule,
-            meta: RuleMeta::new(RuleOrigin::User, 1000),
-        }
+        RuleRecord { rule, meta: RuleMeta::new(RuleOrigin::User, 1000) }
     }
     fn dom(id: u64, action: Action, d: &str) -> Rule {
         Rule::new(id, action, RemoteMatcher::Domains(vec![d.into()]))
     }
     fn kinds(f: &[Finding], id: u64) -> Vec<FindingKind> {
-        f.iter()
-            .filter(|x| x.rules[0] == RuleId(id))
-            .map(|x| x.kind)
-            .collect()
+        f.iter().filter(|x| x.rules[0] == RuleId(id)).map(|x| x.kind).collect()
     }
 
     #[test]
     fn finds_redundant_rule_only_without_conflicts() {
-        let rules = vec![
-            rec(dom(1, Action::Deny, "example.com")),
-            rec(dom(2, Action::Deny, "ads.example.com")),
-        ];
-        assert_eq!(
-            kinds(&analyze(&rules, 1000), 2),
-            vec![FindingKind::Redundant]
-        );
+        let rules = vec![rec(dom(1, Action::Deny, "example.com")), rec(dom(2, Action::Deny, "ads.example.com"))];
+        assert_eq!(kinds(&analyze(&rules, 1000), 2), vec![FindingKind::Redundant]);
         // An allow in between makes rule 2 meaningful.
         let rules = vec![
             rec(dom(1, Action::Deny, "example.com")),
@@ -307,15 +235,9 @@ mod tests {
         let mut high = Rule::new(1, Action::Deny, RemoteMatcher::Any);
         high.priority = Priority::High;
         let rules = vec![rec(high), rec(dom(2, Action::Allow, "example.com"))];
-        assert_eq!(
-            kinds(&analyze(&rules, 1000), 2),
-            vec![FindingKind::Shadowed]
-        );
+        assert_eq!(kinds(&analyze(&rules, 1000), 2), vec![FindingKind::Shadowed]);
         // Identical conditions: deny wins, the allow is shadowed.
-        let rules = vec![
-            rec(dom(1, Action::Allow, "example.com")),
-            rec(dom(2, Action::Deny, "example.com")),
-        ];
+        let rules = vec![rec(dom(1, Action::Allow, "example.com")), rec(dom(2, Action::Deny, "example.com"))];
         let f = analyze(&rules, 1000);
         assert_eq!(kinds(&f, 1), vec![FindingKind::Shadowed]);
         assert!(kinds(&f, 2).is_empty());
@@ -334,43 +256,20 @@ mod tests {
         let f = analyze(&rules, 1000 + UNUSED_AFTER_SECS);
         assert!(kinds(&f, 1).contains(&FindingKind::Invalid));
         assert!(kinds(&f, 2).contains(&FindingKind::Unused));
-        assert!(
-            f.iter()
-                .any(|x| x.kind == FindingKind::Merge && x.rules == vec![RuleId(2), RuleId(3)])
-        );
-        assert!(
-            !analyze(&rules, 1000)
-                .iter()
-                .any(|x| x.kind == FindingKind::Unused)
-        );
+        assert!(f.iter().any(|x| x.kind == FindingKind::Merge && x.rules == vec![RuleId(2), RuleId(3)]));
+        assert!(!analyze(&rules, 1000).iter().any(|x| x.kind == FindingKind::Unused));
     }
 
     #[test]
     fn coverage_of_networks_and_hosts() {
-        let wide = Rule::new(
-            1,
-            Action::Deny,
-            RemoteMatcher::Addresses(vec!["10.0.0.0/8".parse().unwrap()]),
-        );
-        let narrow = Rule::new(
-            2,
-            Action::Deny,
-            RemoteMatcher::Addresses(vec!["10.1.0.0/16".parse().unwrap()]),
-        );
-        let v6 = Rule::new(
-            3,
-            Action::Deny,
-            RemoteMatcher::Addresses(vec!["::/0".parse().unwrap()]),
-        );
+        let wide = Rule::new(1, Action::Deny, RemoteMatcher::Addresses(vec!["10.0.0.0/8".parse().unwrap()]));
+        let narrow = Rule::new(2, Action::Deny, RemoteMatcher::Addresses(vec!["10.1.0.0/16".parse().unwrap()]));
+        let v6 = Rule::new(3, Action::Deny, RemoteMatcher::Addresses(vec!["::/0".parse().unwrap()]));
         assert!(covers(&wide, &narrow));
         assert!(!covers(&narrow, &wide));
         assert!(!covers(&v6, &narrow));
         let domain = dom(4, Action::Deny, "example.com");
-        let host = Rule::new(
-            5,
-            Action::Deny,
-            RemoteMatcher::Hosts(vec!["www.example.com".into()]),
-        );
+        let host = Rule::new(5, Action::Deny, RemoteMatcher::Hosts(vec!["www.example.com".into()]));
         assert!(covers(&domain, &host));
         assert!(!covers(&host, &domain));
     }

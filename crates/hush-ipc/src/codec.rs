@@ -56,11 +56,7 @@ pub fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, IpcError> {
 
 fn check_len(header: [u8; 4]) -> Result<usize, IpcError> {
     let len = u32::from_be_bytes(header) as usize;
-    if len > MAX_FRAME {
-        Err(IpcError::TooLarge(len))
-    } else {
-        Ok(len)
-    }
+    if len > MAX_FRAME { Err(IpcError::TooLarge(len)) } else { Ok(len) }
 }
 
 /// Writes one frame.
@@ -94,20 +90,14 @@ pub mod nonblocking {
     use super::{IpcError, check_len, decode, encode};
 
     /// Writes one frame.
-    pub async fn write_frame<W: AsyncWrite + Unpin, T: Serialize>(
-        w: &mut W,
-        value: &T,
-    ) -> Result<(), IpcError> {
+    pub async fn write_frame<W: AsyncWrite + Unpin, T: Serialize>(w: &mut W, value: &T) -> Result<(), IpcError> {
         w.write_all(&encode(value)?).await?;
         w.flush().await?;
         Ok(())
     }
 
     /// Writes an already encoded frame.
-    pub async fn write_encoded<W: AsyncWrite + Unpin>(
-        w: &mut W,
-        frame: &[u8],
-    ) -> Result<(), IpcError> {
+    pub async fn write_encoded<W: AsyncWrite + Unpin>(w: &mut W, frame: &[u8]) -> Result<(), IpcError> {
         w.write_all(frame).await?;
         w.flush().await?;
         Ok(())
@@ -123,9 +113,7 @@ pub mod nonblocking {
     }
 
     /// Reads and decodes one frame.
-    pub async fn read_frame<R: AsyncRead + Unpin, T: DeserializeOwned>(
-        r: &mut R,
-    ) -> Result<T, IpcError> {
+    pub async fn read_frame<R: AsyncRead + Unpin, T: DeserializeOwned>(r: &mut R) -> Result<T, IpcError> {
         decode(&read_raw(r).await?)
     }
 }
@@ -146,10 +134,7 @@ mod tests {
     fn rejects_oversized_header() {
         let mut bad = (u32::MAX).to_be_bytes().to_vec();
         bad.extend_from_slice(&[0; 8]);
-        assert!(matches!(
-            read_raw(&mut bad.as_slice()),
-            Err(IpcError::TooLarge(_))
-        ));
+        assert!(matches!(read_raw(&mut bad.as_slice()), Err(IpcError::TooLarge(_))));
     }
 
     #[test]

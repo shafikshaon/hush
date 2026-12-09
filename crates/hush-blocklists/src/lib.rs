@@ -55,13 +55,7 @@ impl Parsed {
 
     /// As an engine blocklist.
     pub fn into_blocklist(self, id: ListId, enabled: bool) -> hush_core::Blocklist {
-        hush_core::Blocklist {
-            id,
-            enabled,
-            hosts: self.hosts,
-            domains: self.domains,
-            networks: self.networks,
-        }
+        hush_core::Blocklist { id, enabled, hosts: self.hosts, domains: self.domains, networks: self.networks }
     }
 }
 
@@ -108,10 +102,7 @@ pub fn parse(format: ListFormat, text: &str) -> Parsed {
         ListFormat::Domains => {
             for line in text.lines().map(strip_comment).filter(|l| !l.is_empty()) {
                 // Accept a leading "*." or "||domain^" from adblock-style lists.
-                let d = line
-                    .trim_start_matches("*.")
-                    .trim_start_matches("||")
-                    .trim_end_matches('^');
+                let d = line.trim_start_matches("*.").trim_start_matches("||").trim_end_matches('^');
                 match name::normalize(d) {
                     Ok(d) => p.domains.push(d),
                     Err(_) => p.invalid += 1,
@@ -119,11 +110,7 @@ pub fn parse(format: ListFormat, text: &str) -> Parsed {
             }
         }
         ListFormat::Addresses => {
-            for line in text
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with(';'))
-            {
+            for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with(';')) {
                 // JSON lines (Spamhaus DROP): {"cidr": "...", ...}; metadata lines have no cidr.
                 if line.starts_with('{') {
                     if let Some(c) = serde_json::from_str::<serde_json::Value>(line)
@@ -138,30 +125,17 @@ pub fn parse(format: ListFormat, text: &str) -> Parsed {
                     continue;
                 }
                 let mut w = Vec::new();
-                let nets = hush_core::lsrules::parse_addresses(
-                    &serde_json::Value::String(strip_comment(line).to_owned()),
-                    &mut w,
-                );
+                let nets = hush_core::lsrules::parse_addresses(&serde_json::Value::String(strip_comment(line).to_owned()), &mut w);
                 p.invalid += w.len();
                 p.networks.extend(nets);
             }
         }
         ListFormat::Lsrules => match hush_core::lsrules::parse(text) {
             Ok(f) => {
-                p.domains = f
-                    .denied_domains
-                    .iter()
-                    .filter_map(|d| name::normalize(d).ok())
-                    .collect();
-                p.hosts = f
-                    .denied_hosts
-                    .iter()
-                    .filter_map(|d| name::normalize(d).ok())
-                    .collect();
+                p.domains = f.denied_domains.iter().filter_map(|d| name::normalize(d).ok()).collect();
+                p.hosts = f.denied_hosts.iter().filter_map(|d| name::normalize(d).ok()).collect();
                 p.networks = f.denied_networks;
-                p.invalid = f.warnings.len()
-                    + (f.denied_domains.len() - p.domains.len())
-                    + (f.denied_hosts.len() - p.hosts.len());
+                p.invalid = f.warnings.len() + (f.denied_domains.len() - p.domains.len()) + (f.denied_hosts.len() - p.hosts.len());
             }
             Err(_) => p.invalid += 1,
         },
@@ -194,11 +168,7 @@ pub enum Fetched {
 }
 
 /// Downloads a list, sending the stored validators so unchanged lists cost nothing.
-pub fn fetch(
-    url: &str,
-    etag: Option<&str>,
-    last_modified: Option<&str>,
-) -> Result<Fetched, ListError> {
+pub fn fetch(url: &str, etag: Option<&str>, last_modified: Option<&str>) -> Result<Fetched, ListError> {
     if !url.starts_with("https://") {
         return Err(ListError::NotHttps);
     }
@@ -207,11 +177,7 @@ pub fn fetch(
         .https_only(true)
         .timeout_global(Some(Duration::from_secs(120)))
         .user_agent("Hush blocklist updater")
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                .build(),
-        )
+        .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
         .build()
         .into();
     let mut req = agent.get(url);
@@ -229,26 +195,27 @@ pub fn fetch(
     if !(200..300).contains(&status) {
         return Err(ListError::Http(format!("HTTP status {status}")));
     }
-    let header = |n: &str| {
-        resp.headers()
-            .get(n)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned)
-    };
+    let header = |n: &str| resp.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let (etag, last_modified) = (header("etag"), header("last-modified"));
-    let bytes = resp
-        .body_mut()
-        .with_config()
-        .limit(MAX_LIST_BYTES)
-        .read_to_vec()
-        .map_err(|e| ListError::Http(e.to_string()))?;
+    let bytes = resp.body_mut().with_config().limit(MAX_LIST_BYTES).read_to_vec().map_err(|e| ListError::Http(e.to_string()))?;
     let sha256 = hex(&Sha256::digest(&bytes));
-    Ok(Fetched::Updated {
-        text: String::from_utf8_lossy(&bytes).into_owned(),
-        etag,
-        last_modified,
-        sha256,
-    })
+    Ok(Fetched::Updated { text: String::from_utf8_lossy(&bytes).into_owned(), etag, last_modified, sha256 })
+}
+
+/// Downloads a binary file over HTTPS, up to `limit` bytes.
+pub fn fetch_bytes(url: &str, limit: u64) -> Result<Vec<u8>, ListError> {
+    if !url.starts_with("https://") {
+        return Err(ListError::NotHttps);
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .timeout_global(Some(Duration::from_secs(600)))
+        .user_agent("Hush")
+        .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
+        .build()
+        .into();
+    let mut resp = agent.get(url).call().map_err(|e| ListError::Http(e.to_string()))?;
+    resp.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| ListError::Http(e.to_string()))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -275,17 +242,11 @@ pub fn save_atomically(dir: &Path, id: ListId, text: &str) -> Result<(), ListErr
 
 /// Loads a stored list, if present.
 pub fn load(dir: &Path, info: &BlocklistInfo) -> Option<Parsed> {
-    std::fs::read_to_string(list_path(dir, info.id))
-        .ok()
-        .map(|t| parse(info.format, &t))
+    std::fs::read_to_string(list_path(dir, info.id)).ok().map(|t| parse(info.format, &t))
 }
 
 /// Refreshes a list: download, check, save. Returns the parsed contents if they changed.
-pub fn refresh(
-    dir: &Path,
-    info: &mut BlocklistInfo,
-    now: u64,
-) -> Result<Option<Parsed>, ListError> {
+pub fn refresh(dir: &Path, info: &mut BlocklistInfo, now: u64) -> Result<Option<Parsed>, ListError> {
     let Some(url) = info.url.clone() else {
         return Ok(None);
     };
@@ -296,12 +257,7 @@ pub fn refresh(
             info.error = None;
             Ok(None)
         }
-        Ok(Fetched::Updated {
-            text,
-            etag,
-            last_modified,
-            sha256: _,
-        }) => {
+        Ok(Fetched::Updated { text, etag, last_modified, sha256: _ }) => {
             let parsed = parse(info.format, &text);
             // A download that parses to nothing, or mostly to garbage, is rejected and the old copy kept.
             if parsed.is_empty() || parsed.invalid > parsed.len() {
@@ -334,22 +290,21 @@ pub fn is_due(info: &BlocklistInfo, now: u64) -> bool {
 
 /// The curated catalog. Licenses are recorded in `docs/THIRD_PARTY.md`.
 pub fn catalog() -> Vec<BlocklistInfo> {
-    let entry =
-        |name: &str, description: &str, url: &str, format, enabled, license: &str| BlocklistInfo {
-            id: ListId(0),
-            name: name.into(),
-            description: description.into(),
-            url: Some(url.into()),
-            format,
-            interval: UpdateInterval::Daily,
-            enabled,
-            license: license.into(),
-            etag: None,
-            last_modified: None,
-            last_update: None,
-            entries: 0,
-            error: None,
-        };
+    let entry = |name: &str, description: &str, url: &str, format, enabled, license: &str| BlocklistInfo {
+        id: ListId(0),
+        name: name.into(),
+        description: description.into(),
+        url: Some(url.into()),
+        format,
+        interval: UpdateInterval::Daily,
+        enabled,
+        license: license.into(),
+        etag: None,
+        last_modified: None,
+        last_update: None,
+        entries: 0,
+        error: None,
+    };
     vec![
         entry(
             "Spamhaus DROP (IPv4)",
@@ -402,10 +357,7 @@ mod tests {
 
     #[test]
     fn parses_domain_lists() {
-        let p = parse(
-            ListFormat::Domains,
-            "# c\nexample.com\n*.wild.test\n||adblock.test^\nexample.com\n\nnot a domain\n",
-        );
+        let p = parse(ListFormat::Domains, "# c\nexample.com\n*.wild.test\n||adblock.test^\nexample.com\n\nnot a domain\n");
         assert_eq!(p.domains, ["adblock.test", "example.com", "wild.test"]);
         assert_eq!(p.invalid, 1);
     }
@@ -415,15 +367,7 @@ mod tests {
         let text = "{\"cidr\":\"1.10.16.0/20\",\"sblid\":\"SBL1\"}\n{\"type\":\"metadata\",\"records\":1}\n10.0.0.0/8 ; comment\n# x\n192.168.1.1-192.168.1.2\nnonsense\n";
         let p = parse(ListFormat::Addresses, text);
         let shown: Vec<String> = p.networks.iter().map(ToString::to_string).collect();
-        assert_eq!(
-            shown,
-            [
-                "1.10.16.0/20",
-                "10.0.0.0/8",
-                "192.168.1.1/32",
-                "192.168.1.2/32"
-            ]
-        );
+        assert_eq!(shown, ["1.10.16.0/20", "10.0.0.0/8", "192.168.1.1/32", "192.168.1.2/32"]);
         assert_eq!(p.invalid, 1);
     }
 
@@ -439,11 +383,7 @@ mod tests {
     #[test]
     fn saves_atomically_and_loads() {
         let dir = std::env::temp_dir().join(format!("hush-lists-{}", std::process::id()));
-        let info = BlocklistInfo {
-            id: ListId(4),
-            format: ListFormat::Domains,
-            ..catalog().remove(0)
-        };
+        let info = BlocklistInfo { id: ListId(4), format: ListFormat::Domains, ..catalog().remove(0) };
         save_atomically(&dir, info.id, "a.test\n").unwrap();
         save_atomically(&dir, info.id, "b.test\n").unwrap();
         assert_eq!(load(&dir, &info).unwrap().domains, ["b.test"]);
@@ -459,10 +399,7 @@ mod tests {
         assert!(!is_due(&info, 100 + 3600));
         assert!(is_due(&info, 100 + 86_400));
         info.url = Some("http://example.com/list".into());
-        assert!(matches!(
-            fetch(info.url.as_deref().unwrap(), None, None),
-            Err(ListError::NotHttps)
-        ));
+        assert!(matches!(fetch(info.url.as_deref().unwrap(), None, None), Err(ListError::NotHttps)));
     }
 
     /// Live download through the system trust store. Run with `cargo test -- --ignored`.
@@ -470,22 +407,11 @@ mod tests {
     #[ignore = "needs network"]
     fn downloads_a_real_list_and_honours_validators() {
         let url = "https://www.spamhaus.org/drop/drop_v4.json";
-        let Fetched::Updated {
-            text,
-            etag,
-            last_modified,
-            ..
-        } = fetch(url, None, None).unwrap()
-        else {
-            panic!("expected data")
-        };
+        let Fetched::Updated { text, etag, last_modified, .. } = fetch(url, None, None).unwrap() else { panic!("expected data") };
         let parsed = parse(ListFormat::Addresses, &text);
         assert!(parsed.networks.len() > 100, "{}", parsed.networks.len());
         if etag.is_some() || last_modified.is_some() {
-            assert!(matches!(
-                fetch(url, etag.as_deref(), last_modified.as_deref()).unwrap(),
-                Fetched::NotModified
-            ));
+            assert!(matches!(fetch(url, etag.as_deref(), last_modified.as_deref()).unwrap(), Fetched::NotModified));
         }
     }
 }

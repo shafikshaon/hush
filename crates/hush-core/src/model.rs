@@ -23,9 +23,7 @@ pub struct RuleGroupId(pub u32);
 pub struct ProfileId(pub u32);
 
 /// Identifier of a blocklist.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize)]
 pub struct ListId(pub u32);
 
 /// Seconds since the Unix epoch.
@@ -67,9 +65,7 @@ impl DirectionMatch {
     pub fn matches(self, d: Direction) -> bool {
         matches!(
             (self, d),
-            (DirectionMatch::Both, _)
-                | (DirectionMatch::Outgoing, Direction::Outgoing)
-                | (DirectionMatch::Incoming, Direction::Incoming)
+            (DirectionMatch::Both, _) | (DirectionMatch::Outgoing, Direction::Outgoing) | (DirectionMatch::Incoming, Direction::Incoming)
         )
     }
 }
@@ -94,17 +90,11 @@ pub struct PortRange {
 
 impl PortRange {
     /// Every port.
-    pub const ANY: PortRange = PortRange {
-        first: 0,
-        last: u16::MAX,
-    };
+    pub const ANY: PortRange = PortRange { first: 0, last: u16::MAX };
 
     /// A single port.
     pub fn single(port: u16) -> Self {
-        PortRange {
-            first: port,
-            last: port,
-        }
+        PortRange { first: port, last: port }
     }
 
     /// Whether `port` is inside.

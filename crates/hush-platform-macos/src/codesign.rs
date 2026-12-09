@@ -17,8 +17,8 @@ use core_foundation_sys::string::CFStringRef;
 use core_foundation_sys::url::CFURLRef;
 use hush_core::CodeId;
 use security_framework_sys::code_signing::{
-    SecCSFlags, SecCodeCheckValidity, SecCodeCopyGuestWithAttributes, SecCodeCopyPath, SecCodeRef,
-    SecRequirementCreateWithString, SecRequirementRef, SecStaticCodeRef, kSecGuestAttributeAudit,
+    SecCSFlags, SecCodeCheckValidity, SecCodeCopyGuestWithAttributes, SecCodeCopyPath, SecCodeRef, SecRequirementCreateWithString,
+    SecRequirementRef, SecStaticCodeRef, kSecGuestAttributeAudit,
 };
 
 /// A kernel audit token (`audit_token_t`): eight 32-bit words.
@@ -27,11 +27,7 @@ pub type AuditToken = [u32; 8];
 const SIGNING_INFORMATION: SecCSFlags = 1 << 1;
 
 unsafe extern "C" {
-    fn SecCodeCopySigningInformation(
-        code: SecStaticCodeRef,
-        flags: SecCSFlags,
-        information: *mut CFDictionaryRef,
-    ) -> i32;
+    fn SecCodeCopySigningInformation(code: SecStaticCodeRef, flags: SecCSFlags, information: *mut CFDictionaryRef) -> i32;
     static kSecCodeInfoIdentifier: CFStringRef;
     static kSecCodeInfoTeamIdentifier: CFStringRef;
 }
@@ -65,24 +61,12 @@ impl Code {
         let data = CFData::from_buffer(&bytes);
         // SAFETY: kSecGuestAttributeAudit is a constant CFString exported by Security.framework.
         let key = unsafe { CFString::wrap_under_get_rule(kSecGuestAttributeAudit) };
-        let attrs: CFDictionary<CFType, CFType> =
-            CFDictionary::from_CFType_pairs(&[(key.as_CFType(), data.as_CFType())]);
+        let attrs: CFDictionary<CFType, CFType> = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), data.as_CFType())]);
         let mut code: SecCodeRef = std::ptr::null_mut();
         // SAFETY: attrs is a valid dictionary; `code` receives a +1 reference on success.
-        let status = unsafe {
-            SecCodeCopyGuestWithAttributes(
-                std::ptr::null_mut(),
-                attrs.as_concrete_TypeRef(),
-                0,
-                &mut code,
-            )
-        };
+        let status = unsafe { SecCodeCopyGuestWithAttributes(std::ptr::null_mut(), attrs.as_concrete_TypeRef(), 0, &mut code) };
         // Build the owning wrapper only on success: dropping a wrapper around null would release null.
-        if status == 0 && !code.is_null() {
-            Some(Code(code))
-        } else {
-            None
-        }
+        if status == 0 && !code.is_null() { Some(Code(code)) } else { None }
     }
 
     /// Whether the code is valid and satisfies a requirement string.
@@ -90,8 +74,7 @@ impl Code {
         let text = CFString::new(requirement);
         let mut req: SecRequirementRef = std::ptr::null_mut();
         // SAFETY: text is a valid CFString; `req` receives a +1 reference on success.
-        let status =
-            unsafe { SecRequirementCreateWithString(text.as_concrete_TypeRef(), 0, &mut req) };
+        let status = unsafe { SecRequirementCreateWithString(text.as_concrete_TypeRef(), 0, &mut req) };
         if status != 0 || req.is_null() {
             return false;
         }
@@ -107,8 +90,7 @@ impl Code {
         let mut url: CFURLRef = std::ptr::null();
         // SAFETY: a SecCodeRef is accepted where a SecStaticCodeRef is expected (documented);
         // `url` receives a +1 reference on success.
-        let status =
-            unsafe { SecCodeCopyPath(self.0 as SecStaticCodeRef, 0, &mut url as *mut CFURLRef) };
+        let status = unsafe { SecCodeCopyPath(self.0 as SecStaticCodeRef, 0, &mut url as *mut CFURLRef) };
         if status != 0 || url.is_null() {
             return None;
         }
@@ -121,25 +103,16 @@ impl Code {
     pub fn signing_info(&self) -> (Option<String>, Option<String>) {
         let mut info: CFDictionaryRef = std::ptr::null();
         // SAFETY: as above; `info` receives a +1 reference on success.
-        let status = unsafe {
-            SecCodeCopySigningInformation(
-                self.0 as SecStaticCodeRef,
-                SIGNING_INFORMATION,
-                &mut info,
-            )
-        };
+        let status = unsafe { SecCodeCopySigningInformation(self.0 as SecStaticCodeRef, SIGNING_INFORMATION, &mut info) };
         if status != 0 || info.is_null() {
             return (None, None);
         }
         // SAFETY: info is a +1 CFDictionary reference that we now own.
-        let dict: CFDictionary<CFString, CFType> =
-            unsafe { CFDictionary::wrap_under_create_rule(info) };
+        let dict: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_create_rule(info) };
         let get = |k: CFStringRef| {
             // SAFETY: k is a constant CFString exported by Security.framework.
             let key = unsafe { CFString::wrap_under_get_rule(k) };
-            dict.find(&key)
-                .and_then(|v| v.downcast::<CFString>())
-                .map(|s| s.to_string())
+            dict.find(&key).and_then(|v| v.downcast::<CFString>()).map(|s| s.to_string())
         };
         // SAFETY: reading extern constants.
         let (id_key, team_key) = unsafe { (kSecCodeInfoIdentifier, kSecCodeInfoTeamIdentifier) };
@@ -151,16 +124,10 @@ impl Code {
         let (id, team) = self.signing_info();
         let id = id?;
         if self.satisfies("anchor apple") {
-            return Some(CodeId {
-                team: None,
-                signing_id: id.into(),
-            });
+            return Some(CodeId { team: None, signing_id: id.into() });
         }
         if self.satisfies("anchor apple generic") {
-            return team.map(|t| CodeId {
-                team: Some(t.into()),
-                signing_id: id.into(),
-            });
+            return team.map(|t| CodeId { team: Some(t.into()), signing_id: id.into() });
         }
         None
     }

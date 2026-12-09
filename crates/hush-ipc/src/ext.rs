@@ -2,7 +2,9 @@
 
 use std::net::SocketAddr;
 
-use hush_core::{Action, Direction, FilterMode, Matched, ProcessIdentity, RuleSet, UnixTime};
+#[cfg(test)]
+use hush_core::RuleSet;
+use hush_core::{Action, Direction, FilterMode, Matched, ProcessIdentity, UnixTime};
 use serde::{Deserialize, Serialize};
 
 /// Where a connection's host name came from, most to least trustworthy.
@@ -116,11 +118,11 @@ pub enum DaemonToExt {
         /// Behaviour when the daemon is unreachable.
         fail_open: bool,
     },
-    /// Part of a rule set, as CBOR bytes of [`RuleSet`]; parts are concatenated
-    /// until `last`, then the extension rebuilds its engine.
-    RuleSetChunk {
-        /// Generation the chunk belongs to.
-        generation: u64,
+    /// Part of a large value (a rule set or a blocklist's entries), as CBOR.
+    /// Parts are concatenated until `last`.
+    Chunk {
+        /// What the value is.
+        kind: BlobKind,
         /// Bytes.
         bytes: Vec<u8>,
         /// Final chunk.
@@ -137,68 +139,62 @@ pub enum DaemonToExt {
     Dns(hush_core::DnsSettings),
 }
 
-/// Splits a rule set into chunks that fit in frames.
-pub fn rule_set_chunks(
-    set: &RuleSet,
-    generation: u64,
-) -> Result<Vec<DaemonToExt>, crate::IpcError> {
-    rule_set_chunks_sized(set, generation, crate::MAX_FRAME / 2)
+/// Identifies a value sent in chunks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BlobKind {
+    /// A [`RuleSet`] whose blocklists carry no entries; entries come as [`BlobKind::List`].
+    RuleSet {
+        /// Increases with every change.
+        generation: u64,
+    },
+    /// Entries of one blocklist, as a [`hush_core::Blocklist`].
+    List {
+        /// List.
+        id: hush_core::ListId,
+        /// Changes whenever the entries change.
+        version: u64,
+    },
 }
 
-fn rule_set_chunks_sized(
-    set: &RuleSet,
-    generation: u64,
-    size: usize,
-) -> Result<Vec<DaemonToExt>, crate::IpcError> {
+/// Splits a value into chunks that fit in frames.
+pub fn chunks<T: Serialize>(value: &T, kind: BlobKind) -> Result<Vec<DaemonToExt>, crate::IpcError> {
+    chunks_sized(value, kind, crate::MAX_FRAME / 2)
+}
+
+fn chunks_sized<T: Serialize>(value: &T, kind: BlobKind, size: usize) -> Result<Vec<DaemonToExt>, crate::IpcError> {
     let mut bytes = Vec::new();
-    ciborium::into_writer(set, &mut bytes).map_err(|e| crate::IpcError::Encode(e.to_string()))?;
-    let mut out: Vec<DaemonToExt> = bytes
-        .chunks(size)
-        .map(|c| DaemonToExt::RuleSetChunk {
-            generation,
-            bytes: c.to_vec(),
-            last: false,
-        })
-        .collect();
+    ciborium::into_writer(value, &mut bytes).map_err(|e| crate::IpcError::Encode(e.to_string()))?;
+    let mut out: Vec<DaemonToExt> = bytes.chunks(size).map(|c| DaemonToExt::Chunk { kind, bytes: c.to_vec(), last: false }).collect();
     match out.last_mut() {
-        Some(DaemonToExt::RuleSetChunk { last, .. }) => *last = true,
-        _ => out.push(DaemonToExt::RuleSetChunk {
-            generation,
-            bytes: Vec::new(),
-            last: true,
-        }),
+        Some(DaemonToExt::Chunk { last, .. }) => *last = true,
+        _ => out.push(DaemonToExt::Chunk { kind, bytes: Vec::new(), last: true }),
     }
     Ok(out)
 }
 
-/// Reassembles chunks produced by [`rule_set_chunks`].
+/// Reassembles chunks produced by [`chunks`]. Chunks of different kinds may interleave.
 #[derive(Debug, Default)]
-pub struct RuleSetAssembler {
-    generation: u64,
-    buf: Vec<u8>,
+pub struct Assembler {
+    parts: std::collections::HashMap<BlobKind, Vec<u8>>,
 }
 
-impl RuleSetAssembler {
-    /// Adds a chunk; returns the rule set when complete. A new generation discards older parts.
-    pub fn push(
-        &mut self,
-        generation: u64,
-        bytes: &[u8],
-        last: bool,
-    ) -> Option<Result<RuleSet, crate::IpcError>> {
-        if generation != self.generation {
-            self.generation = generation;
-            self.buf.clear();
-        }
-        self.buf.extend_from_slice(bytes);
-        if !last {
-            return None;
-        }
-        let out = ciborium::from_reader(self.buf.as_slice())
-            .map_err(|e| crate::IpcError::Decode(e.to_string()));
-        self.buf.clear();
-        Some(out)
+impl Assembler {
+    /// Adds a chunk; returns the complete bytes when `last` is set.
+    pub fn push(&mut self, kind: BlobKind, bytes: &[u8], last: bool) -> Option<Vec<u8>> {
+        // A newer generation or version of the same thing discards older partial data.
+        self.parts.retain(|k, _| match (k, kind) {
+            (BlobKind::RuleSet { generation: a }, BlobKind::RuleSet { generation: b }) => *a == b,
+            (BlobKind::List { id: a, version: va }, BlobKind::List { id: b, version: vb }) => *a != b || *va == vb,
+            _ => true,
+        });
+        self.parts.entry(kind).or_default().extend_from_slice(bytes);
+        if last { self.parts.remove(&kind) } else { None }
     }
+}
+
+/// Decodes assembled bytes.
+pub fn decode_blob<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, crate::IpcError> {
+    ciborium::from_reader(bytes).map_err(|e| crate::IpcError::Decode(e.to_string()))
 }
 
 #[cfg(test)]
@@ -207,32 +203,33 @@ mod tests {
     use hush_core::{Blocklist, ListId};
 
     #[test]
-    fn rule_sets_survive_chunking() {
-        let set = RuleSet {
-            blocklists: vec![Blocklist {
-                id: ListId(1),
-                enabled: true,
-                domains: (0..50_000).map(|i| format!("d{i}.example.com")).collect(),
-                ..Blocklist::default()
-            }],
-            ..RuleSet::default()
+    fn values_survive_chunking_and_interleaving() {
+        let list = Blocklist {
+            id: ListId(1),
+            enabled: true,
+            domains: (0..50_000).map(|i| format!("d{i}.example.com")).collect(),
+            ..Blocklist::default()
         };
-        let chunks = rule_set_chunks_sized(&set, 3, 64 * 1024).unwrap();
-        assert!(chunks.len() > 1);
-        let mut asm = RuleSetAssembler::default();
-        let mut result = None;
-        for c in &chunks {
-            let DaemonToExt::RuleSetChunk {
-                generation,
-                bytes,
-                last,
-            } = c
-            else {
-                panic!()
-            };
+        let set = RuleSet::default();
+        let lk = BlobKind::List { id: ListId(1), version: 7 };
+        let rk = BlobKind::RuleSet { generation: 3 };
+        let list_chunks = chunks_sized(&list, lk, 64 * 1024).unwrap();
+        let set_chunks = chunks_sized(&set, rk, 64 * 1024).unwrap();
+        assert!(list_chunks.len() > 1);
+        let mut asm = Assembler::default();
+        let mut done = Vec::new();
+        // Interleave: first list chunk, then the whole rule set, then the rest of the list.
+        let order = list_chunks.iter().take(1).chain(set_chunks.iter()).chain(list_chunks.iter().skip(1));
+        for c in order {
+            let DaemonToExt::Chunk { kind, bytes, last } = c else { panic!() };
             assert!(crate::codec::encode(c).is_ok());
-            result = asm.push(*generation, bytes, *last);
+            if let Some(b) = asm.push(*kind, bytes, *last) {
+                done.push((*kind, b));
+            }
         }
-        assert_eq!(result.unwrap().unwrap().blocklists[0].domains.len(), 50_000);
+        assert_eq!(done.len(), 2);
+        let back: Blocklist = decode_blob(&done[1].1).unwrap();
+        assert_eq!(back.domains.len(), 50_000);
+        let _: RuleSet = decode_blob(&done[0].1).unwrap();
     }
 }

@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use hush_core::{
-    Action, BlocklistInfo, CodeId, Direction, FilterMode, GroupId, ListId, Profile, ProfileId,
-    RuleGroupId, RuleGroupInfo, RuleId, RuleRecord, Settings, Specificity, UnixTime,
+    Action, BlocklistInfo, CodeId, Direction, FilterMode, GroupId, ListId, Profile, ProfileId, RuleGroupId, RuleGroupInfo, RuleId,
+    RuleRecord, Settings, Specificity, UnixTime,
 };
 use serde::{Deserialize, Serialize};
 
@@ -343,6 +343,9 @@ pub struct Alert {
     pub connection: ConnectionEvent,
     /// Attempts merged into this alert.
     pub attempts: u32,
+    /// The connection is on hold waiting for this answer. False for review
+    /// items (connections Silent Mode or the fallback already decided).
+    pub pending: bool,
     /// Application groups the app belongs to, for the scope menu.
     pub groups: Vec<(GroupId, String)>,
 }
@@ -554,8 +557,7 @@ pub enum Event {
 impl Request {
     /// Wraps the request in a frame.
     pub fn frame(&self, id: u64) -> Result<RequestFrame, crate::IpcError> {
-        let body = ciborium::Value::serialized(self)
-            .map_err(|e| crate::IpcError::Encode(e.to_string()))?;
+        let body = ciborium::Value::serialized(self).map_err(|e| crate::IpcError::Encode(e.to_string()))?;
         Ok(RequestFrame { id, body })
     }
 }
@@ -575,10 +577,7 @@ mod tests {
     fn unknown_request_kinds_are_detected() {
         let frame = Request::Status.frame(7).unwrap();
         assert_eq!(frame.request(), Some(Request::Status));
-        let unknown = RequestFrame {
-            id: 8,
-            body: ciborium::Value::Text("FutureRequest".into()),
-        };
+        let unknown = RequestFrame { id: 8, body: ciborium::Value::Text("FutureRequest".into()) };
         assert_eq!(unknown.request(), None);
         // Round-trip through the wire format.
         let bytes = crate::codec::encode(&frame).unwrap();

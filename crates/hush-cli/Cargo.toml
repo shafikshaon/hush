@@ -6,9 +6,18 @@ edition.workspace = true
 license-file.workspace = true
 publish.workspace = true
 
-[lints]
-workspace = true
-
 [[bin]]
 name = "hush"
 path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+hush-core = { path = "../hush-core" }
+hush-ipc = { path = "../hush-ipc" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.1", features = ["rt", "macros", "io-util"] }
+
+[lints]
+workspace = true

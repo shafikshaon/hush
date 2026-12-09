@@ -30,10 +30,7 @@ impl<'a> Reader<'a> {
 
 /// Returns the normalized host name from a ClientHello, if the bytes hold one.
 pub fn server_name(record: &[u8]) -> Option<String> {
-    let mut r = Reader {
-        buf: record,
-        pos: 0,
-    };
+    let mut r = Reader { buf: record, pos: 0 };
     // TLS record header: handshake (22), version, length.
     if r.u8()? != 22 {
         return None;
@@ -54,10 +51,7 @@ pub fn server_name(record: &[u8]) -> Option<String> {
     let comp = usize::from(h.u8()?);
     h.take(comp)?;
     let ext_len = h.u16()?;
-    let mut e = Reader {
-        buf: h.take(ext_len.min(body.len().saturating_sub(h.pos)))?,
-        pos: 0,
-    };
+    let mut e = Reader { buf: h.take(ext_len.min(body.len().saturating_sub(h.pos)))?, pos: 0 };
     while let (Some(kind), Some(len)) = (e.u16(), e.u16()) {
         let data = e.take(len)?;
         if kind != 0 {
@@ -65,10 +59,7 @@ pub fn server_name(record: &[u8]) -> Option<String> {
         }
         let mut s = Reader { buf: data, pos: 0 };
         let list = s.u16()?;
-        let mut l = Reader {
-            buf: s.take(list)?,
-            pos: 0,
-        };
+        let mut l = Reader { buf: s.take(list)?, pos: 0 };
         while let Some(name_type) = l.u8() {
             let n = l.u16()?;
             let name = l.take(n)?;
@@ -116,10 +107,7 @@ pub(crate) mod tests {
 
     #[test]
     fn extracts_server_name() {
-        assert_eq!(
-            server_name(&client_hello("API.Example.com")).as_deref(),
-            Some("api.example.com")
-        );
+        assert_eq!(server_name(&client_hello("API.Example.com")).as_deref(), Some("api.example.com"));
     }
 
     #[test]

@@ -38,5 +38,4 @@ pub const DAEMON_SOCKET: &str = "/Library/Application Support/Hush/run/hushd.soc
 /// Socket the system extension uses to reach the daemon. The extension is
 /// sandboxed and runs as root, so this lives in root's app group container.
 #[cfg(target_os = "macos")]
-pub const EXTENSION_SOCKET: &str =
-    "/private/var/root/Library/Group Containers/773VX9J2VD.xyz.shafik.hush/ext.sock";
+pub const EXTENSION_SOCKET: &str = "/private/var/root/Library/Group Containers/773VX9J2VD.xyz.shafik.hush/ext.sock";

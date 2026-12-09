@@ -8,9 +8,8 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 
 use hush_core::{Action, Connection, Direction, Engine, FilterMode, Matched, UnixTime, protocol};
-use hush_ipc::ext::{
-    DaemonToExt, ExtToDaemon, FlowInfo, FlowOutcome, HostnameSource, RuleSetAssembler,
-};
+use hush_core::{Blocklist, ListId, RuleSet};
+use hush_ipc::ext::{Assembler, BlobKind, DaemonToExt, ExtToDaemon, FlowInfo, FlowOutcome, HostnameSource, decode_blob};
 
 /// UDP flows are dropped by the OS 10 s after a pause; we settle them first.
 pub const UDP_PAUSE_LIMIT_SECS: u64 = 9;
@@ -55,7 +54,9 @@ pub struct DataPlane {
     fail_open: bool,
     daemon_up: bool,
     daemon_lost_at: Option<UnixTime>,
-    assembler: RuleSetAssembler,
+    assembler: Assembler,
+    rule_set: Option<RuleSet>,
+    lists: HashMap<ListId, Blocklist>,
     paused: HashMap<u64, Paused>,
     dns: HashMap<IpAddr, (String, UnixTime)>,
     dns_settings: Option<hush_core::DnsSettings>,
@@ -82,11 +83,36 @@ impl DataPlane {
             fail_open,
             daemon_up: false,
             daemon_lost_at: None,
-            assembler: RuleSetAssembler::default(),
+            assembler: Assembler::default(),
+            rule_set: None,
+            lists: HashMap::new(),
             paused: HashMap::new(),
             dns: HashMap::new(),
             dns_settings: None,
             outbox: Vec::new(),
+        }
+    }
+
+    /// Builds the engine from the latest rule set plus cached list entries.
+    fn rebuild(&mut self) {
+        let Some(set) = &self.rule_set else { return };
+        let mut full = set.clone();
+        self.lists.retain(|id, _| set.blocklists.iter().any(|b| b.id == *id));
+        for b in &mut full.blocklists {
+            if let Some(cached) = self.lists.get(&b.id) {
+                b.hosts.clone_from(&cached.hosts);
+                b.domains.clone_from(&cached.domains);
+                b.networks.clone_from(&cached.networks);
+            }
+        }
+        match Engine::build(&full) {
+            Ok((engine, report)) => {
+                if !report.invalid_rules.is_empty() {
+                    tracing::warn!(count = report.invalid_rules.len(), "skipped invalid rules");
+                }
+                self.engine = Some(engine);
+            }
+            Err(e) => tracing::error!(%e, "rule set rejected; keeping the previous one"),
         }
     }
 
@@ -125,8 +151,7 @@ impl DataPlane {
     pub fn attribute_hostname(&self, info: &mut FlowInfo, now: UnixTime) {
         if info.hostname.is_none()
             && info.direction == Direction::Outgoing
-            && let Some((name, expires)) =
-                self.dns.get(&hush_core::net::canonical(info.remote.ip()))
+            && let Some((name, expires)) = self.dns.get(&hush_core::net::canonical(info.remote.ip()))
             && *expires > now
         {
             info.hostname = Some(name.clone());
@@ -151,12 +176,7 @@ impl DataPlane {
     }
 
     /// Decides a flow after its first outbound bytes were seen.
-    pub fn first_outbound_data(
-        &mut self,
-        info: &mut FlowInfo,
-        bytes: &[u8],
-        now: UnixTime,
-    ) -> Verdict {
+    pub fn first_outbound_data(&mut self, info: &mut FlowInfo, bytes: &[u8], now: UnixTime) -> Verdict {
         if info.hostname.is_none()
             && let Some(name) = crate::sni::server_name(bytes)
         {
@@ -170,14 +190,7 @@ impl DataPlane {
         let (verdict, outcome) = match &self.engine {
             None => {
                 let a = self.fallback();
-                (
-                    if a == Action::Allow {
-                        Verdict::Allow
-                    } else {
-                        Verdict::Deny
-                    },
-                    FlowOutcome::Fallback(a),
-                )
+                (if a == Action::Allow { Verdict::Allow } else { Verdict::Deny }, FlowOutcome::Fallback(a))
             }
             Some(engine) => {
                 let conn = Connection {
@@ -200,18 +213,9 @@ impl DataPlane {
             }
         };
         if verdict == Verdict::Pause {
-            self.paused.insert(
-                info.flow_id,
-                Paused {
-                    udp: info.protocol != protocol::TCP,
-                    since: now,
-                },
-            );
+            self.paused.insert(info.flow_id, Paused { udp: info.protocol != protocol::TCP, since: now });
         }
-        self.outbox.push(ExtToDaemon::Flow {
-            info: info.clone(),
-            outcome,
-        });
+        self.outbox.push(ExtToDaemon::Flow { info: info.clone(), outcome });
         verdict
     }
 
@@ -222,14 +226,7 @@ impl DataPlane {
             FilterMode::Alert if self.daemon_up => (Verdict::Pause, FlowOutcome::Paused),
             FilterMode::Alert => {
                 let a = self.fallback();
-                (
-                    if a == Action::Allow {
-                        Verdict::Allow
-                    } else {
-                        Verdict::Deny
-                    },
-                    FlowOutcome::Fallback(a),
-                )
+                (if a == Action::Allow { Verdict::Allow } else { Verdict::Deny }, FlowOutcome::Fallback(a))
             }
         }
     }
@@ -237,28 +234,16 @@ impl DataPlane {
     /// A paused flow ended before an answer (the app gave up).
     pub fn flow_closed(&mut self, flow_id: u64, bytes_in: u64, bytes_out: u64) {
         self.paused.remove(&flow_id);
-        self.outbox.push(ExtToDaemon::Closed {
-            flow_id,
-            bytes_in,
-            bytes_out,
-        });
+        self.outbox.push(ExtToDaemon::Closed { flow_id, bytes_in, bytes_out });
     }
 
     /// Byte counts of a live flow.
     pub fn flow_stats(&mut self, flow_id: u64, bytes_in: u64, bytes_out: u64) {
-        self.outbox.push(ExtToDaemon::Stats {
-            flow_id,
-            bytes_in,
-            bytes_out,
-        });
+        self.outbox.push(ExtToDaemon::Stats { flow_id, bytes_in, bytes_out });
     }
 
     /// Learns names from a DNS response seen on the wire or produced by the DNS proxy.
-    pub fn observe_dns_response(
-        &mut self,
-        bytes: &[u8],
-        now: UnixTime,
-    ) -> Option<crate::dnsparse::Answers> {
+    pub fn observe_dns_response(&mut self, bytes: &[u8], now: UnixTime) -> Option<crate::dnsparse::Answers> {
         let answers = crate::dnsparse::parse_response(bytes)?;
         if self.dns.len() >= DNS_CACHE_MAX {
             self.dns.retain(|_, (_, exp)| *exp > now);
@@ -282,36 +267,30 @@ impl DataPlane {
                 self.fail_open = fail_open;
                 Vec::new()
             }
-            DaemonToExt::RuleSetChunk {
-                generation,
-                bytes,
-                last,
-            } => {
-                match self.assembler.push(generation, &bytes, last) {
-                    Some(Ok(set)) => match Engine::build(&set) {
-                        Ok((engine, report)) => {
-                            if !report.invalid_rules.is_empty() {
-                                tracing::warn!(
-                                    count = report.invalid_rules.len(),
-                                    "skipped invalid rules"
-                                );
-                            }
-                            self.engine = Some(engine);
+            DaemonToExt::Chunk { kind, bytes, last } => {
+                let Some(blob) = self.assembler.push(kind, &bytes, last) else { return Vec::new() };
+                match kind {
+                    BlobKind::RuleSet { .. } => match decode_blob::<RuleSet>(&blob) {
+                        Ok(set) => {
+                            self.rule_set = Some(set);
+                            self.rebuild();
                         }
-                        Err(e) => {
-                            tracing::error!(%e, "rule set rejected; keeping the previous one")
-                        }
+                        Err(e) => tracing::error!(%e, "rule set could not be decoded"),
                     },
-                    Some(Err(e)) => tracing::error!(%e, "rule set could not be decoded"),
-                    None => {}
+                    BlobKind::List { id, .. } => match decode_blob::<Blocklist>(&blob) {
+                        Ok(list) => {
+                            self.lists.insert(id, list);
+                            if self.rule_set.as_ref().is_some_and(|s| s.blocklists.iter().any(|b| b.id == id)) {
+                                self.rebuild();
+                            }
+                        }
+                        Err(e) => tracing::error!(%e, "blocklist could not be decoded"),
+                    },
                 }
                 Vec::new()
             }
             DaemonToExt::Resolve { flow_id, action } => match self.paused.remove(&flow_id) {
-                Some(_) => vec![Resume {
-                    flow_id,
-                    allow: action == Action::Allow,
-                }],
+                Some(_) => vec![Resume { flow_id, allow: action == Action::Allow }],
                 None => Vec::new(),
             },
             DaemonToExt::Dns(settings) => {
@@ -323,9 +302,7 @@ impl DataPlane {
 
     /// Periodic work: settle UDP flows near the OS limit, and everything if the daemon is gone.
     pub fn tick(&mut self, now: UnixTime) -> Vec<Resume> {
-        let daemon_gone = self
-            .daemon_lost_at
-            .is_some_and(|t| now.saturating_sub(t) >= DAEMON_GRACE_SECS);
+        let daemon_gone = self.daemon_lost_at.is_some_and(|t| now.saturating_sub(t) >= DAEMON_GRACE_SECS);
         let fallback = self.fallback();
         let mut out = Vec::new();
         self.paused.retain(|flow_id, p| {
@@ -338,20 +315,14 @@ impl DataPlane {
             };
             match settle {
                 Some(action) => {
-                    out.push(Resume {
-                        flow_id: *flow_id,
-                        allow: action == Action::Allow,
-                    });
+                    out.push(Resume { flow_id: *flow_id, allow: action == Action::Allow });
                     false
                 }
                 None => true,
             }
         });
         for r in &out {
-            self.outbox.push(ExtToDaemon::PauseEnded {
-                flow_id: r.flow_id,
-                action: to_action(r.allow),
-            });
+            self.outbox.push(ExtToDaemon::PauseEnded { flow_id: r.flow_id, action: to_action(r.allow) });
         }
         out
     }
@@ -362,8 +333,7 @@ impl DataPlane {
             FlowOutcome::Allowed(Matched::Rule(r)) | FlowOutcome::Denied(Matched::Rule(r)) => {
                 format!("rule {}", r.0)
             }
-            FlowOutcome::Allowed(Matched::Blocklist(l))
-            | FlowOutcome::Denied(Matched::Blocklist(l)) => format!("blocklist {}", l.0),
+            FlowOutcome::Allowed(Matched::Blocklist(l)) | FlowOutcome::Denied(Matched::Blocklist(l)) => format!("blocklist {}", l.0),
             FlowOutcome::Silent(a) => format!("silent {a:?}"),
             FlowOutcome::Paused => "paused".into(),
             FlowOutcome::Fallback(a) => format!("fallback {a:?}"),
@@ -375,19 +345,14 @@ impl DataPlane {
 mod tests {
     use super::*;
     use hush_core::{ProcessIdentity, RemoteMatcher, Rule, RuleSet};
-    use hush_ipc::ext::{FlowProcess, rule_set_chunks};
+    use hush_ipc::ext::{FlowProcess, chunks};
 
     fn flow(id: u64, proto: u8, remote: &str, host: Option<&str>) -> FlowInfo {
         FlowInfo {
             flow_id: id,
             ts: 0,
             app: FlowProcess {
-                identity: ProcessIdentity {
-                    path: "/usr/bin/curl".into(),
-                    code_id: None,
-                    uid: 501,
-                    is_system: false,
-                },
+                identity: ProcessIdentity { path: "/usr/bin/curl".into(), code_id: None, uid: 501, is_system: false },
                 pid: 9,
             },
             helper: None,
@@ -401,87 +366,54 @@ mod tests {
     }
 
     fn load(dp: &mut DataPlane, rules: Vec<Rule>) {
-        for c in rule_set_chunks(
-            &RuleSet {
-                rules,
-                ..RuleSet::default()
-            },
-            1,
-        )
-        .unwrap()
-        {
+        for c in chunks(&RuleSet { rules, ..RuleSet::default() }, BlobKind::RuleSet { generation: 1 }).unwrap() {
             dp.handle(c);
         }
     }
 
     #[test]
+    fn lists_arrive_separately_and_are_cached() {
+        let mut dp = DataPlane::new(true);
+        dp.daemon_connected();
+        let stub = Blocklist { id: ListId(5), enabled: true, ..Blocklist::default() };
+        let set = RuleSet { blocklists: vec![stub], ..RuleSet::default() };
+        for c in chunks(&set, BlobKind::RuleSet { generation: 1 }).unwrap() {
+            dp.handle(c);
+        }
+        assert_eq!(dp.new_flow(&mut flow(1, 6, "1.2.3.4:443", Some("ads.test")), false, 0), Verdict::Pause);
+        let full = Blocklist { id: ListId(5), enabled: true, domains: vec!["ads.test".into()], ..Blocklist::default() };
+        for c in chunks(&full, BlobKind::List { id: ListId(5), version: 1 }).unwrap() {
+            dp.handle(c);
+        }
+        assert_eq!(dp.new_flow(&mut flow(2, 6, "1.2.3.4:443", Some("ads.test")), false, 0), Verdict::Deny);
+        // A new rule set reuses the cached entries.
+        for c in chunks(&set, BlobKind::RuleSet { generation: 2 }).unwrap() {
+            dp.handle(c);
+        }
+        assert_eq!(dp.new_flow(&mut flow(3, 6, "1.2.3.4:443", Some("ads.test")), false, 0), Verdict::Deny);
+    }
+
+    #[test]
     fn falls_back_until_rules_arrive() {
         let mut open = DataPlane::new(true);
-        assert_eq!(
-            open.new_flow(&mut flow(1, 6, "1.2.3.4:443", None), true, 0),
-            Verdict::Allow
-        );
+        assert_eq!(open.new_flow(&mut flow(1, 6, "1.2.3.4:443", None), true, 0), Verdict::Allow);
         let mut closed = DataPlane::new(false);
-        assert_eq!(
-            closed.new_flow(&mut flow(1, 6, "1.2.3.4:443", None), true, 0),
-            Verdict::Deny
-        );
-        assert!(matches!(
-            closed.outbox[0],
-            ExtToDaemon::Flow {
-                outcome: FlowOutcome::Fallback(Action::Deny),
-                ..
-            }
-        ));
+        assert_eq!(closed.new_flow(&mut flow(1, 6, "1.2.3.4:443", None), true, 0), Verdict::Deny);
+        assert!(matches!(closed.outbox[0], ExtToDaemon::Flow { outcome: FlowOutcome::Fallback(Action::Deny), .. }));
     }
 
     #[test]
     fn rules_modes_and_pausing() {
         let mut dp = DataPlane::new(true);
         dp.daemon_connected();
-        load(
-            &mut dp,
-            vec![Rule::new(
-                1,
-                Action::Deny,
-                RemoteMatcher::Hosts(vec!["bad.test".into()]),
-            )],
-        );
-        assert_eq!(
-            dp.new_flow(&mut flow(1, 6, "1.2.3.4:443", Some("bad.test")), true, 0),
-            Verdict::Deny
-        );
-        assert_eq!(
-            dp.new_flow(&mut flow(2, 6, "1.2.3.4:443", Some("good.test")), true, 0),
-            Verdict::Pause
-        );
+        load(&mut dp, vec![Rule::new(1, Action::Deny, RemoteMatcher::Hosts(vec!["bad.test".into()]))]);
+        assert_eq!(dp.new_flow(&mut flow(1, 6, "1.2.3.4:443", Some("bad.test")), true, 0), Verdict::Deny);
+        assert_eq!(dp.new_flow(&mut flow(2, 6, "1.2.3.4:443", Some("good.test")), true, 0), Verdict::Pause);
         assert_eq!(dp.paused_count(), 1);
-        assert_eq!(
-            dp.handle(DaemonToExt::Resolve {
-                flow_id: 2,
-                action: Action::Allow
-            }),
-            vec![Resume {
-                flow_id: 2,
-                allow: true
-            }]
-        );
-        assert!(
-            dp.handle(DaemonToExt::Resolve {
-                flow_id: 2,
-                action: Action::Allow
-            })
-            .is_empty(),
-            "only once"
-        );
-        dp.handle(DaemonToExt::Config {
-            mode: FilterMode::SilentDeny,
-            fail_open: true,
-        });
-        assert_eq!(
-            dp.new_flow(&mut flow(3, 6, "1.2.3.4:443", Some("good.test")), true, 0),
-            Verdict::Deny
-        );
+        assert_eq!(dp.handle(DaemonToExt::Resolve { flow_id: 2, action: Action::Allow }), vec![Resume { flow_id: 2, allow: true }]);
+        assert!(dp.handle(DaemonToExt::Resolve { flow_id: 2, action: Action::Allow }).is_empty(), "only once");
+        dp.handle(DaemonToExt::Config { mode: FilterMode::SilentDeny, fail_open: true });
+        assert_eq!(dp.new_flow(&mut flow(3, 6, "1.2.3.4:443", Some("good.test")), true, 0), Verdict::Deny);
     }
 
     #[test]
@@ -489,47 +421,21 @@ mod tests {
         let mut dp = DataPlane::new(true);
         dp.daemon_connected();
         load(&mut dp, vec![]);
-        assert_eq!(
-            dp.new_flow(&mut flow(1, 17, "1.2.3.4:443", Some("x.test")), true, 100),
-            Verdict::Pause
-        );
-        assert_eq!(
-            dp.new_flow(&mut flow(2, 6, "1.2.3.4:443", Some("x.test")), true, 100),
-            Verdict::Pause
-        );
+        assert_eq!(dp.new_flow(&mut flow(1, 17, "1.2.3.4:443", Some("x.test")), true, 100), Verdict::Pause);
+        assert_eq!(dp.new_flow(&mut flow(2, 6, "1.2.3.4:443", Some("x.test")), true, 100), Verdict::Pause);
         assert!(dp.tick(108).is_empty());
-        assert_eq!(
-            dp.tick(109),
-            vec![Resume {
-                flow_id: 1,
-                allow: false
-            }]
-        );
+        assert_eq!(dp.tick(109), vec![Resume { flow_id: 1, allow: false }]);
         assert_eq!(dp.paused_count(), 1, "TCP keeps waiting");
         dp.daemon_disconnected(110);
         assert!(dp.tick(120).is_empty());
-        assert_eq!(
-            dp.tick(140),
-            vec![Resume {
-                flow_id: 2,
-                allow: true
-            }],
-            "fail-open after the grace period"
-        );
+        assert_eq!(dp.tick(140), vec![Resume { flow_id: 2, allow: true }], "fail-open after the grace period");
     }
 
     #[test]
     fn peeks_for_tls_names_then_decides() {
         let mut dp = DataPlane::new(true);
         dp.daemon_connected();
-        load(
-            &mut dp,
-            vec![Rule::new(
-                1,
-                Action::Deny,
-                RemoteMatcher::Domains(vec!["tracker.test".into()]),
-            )],
-        );
+        load(&mut dp, vec![Rule::new(1, Action::Deny, RemoteMatcher::Domains(vec!["tracker.test".into()]))]);
         let mut f = flow(1, 6, "1.2.3.4:443", None);
         assert_eq!(dp.new_flow(&mut f, true, 0), Verdict::PeekOutbound);
         let hello = crate::sni::tests::client_hello("cdn.tracker.test");
@@ -549,16 +455,10 @@ mod tests {
         let bytes = m.to_vec().unwrap();
         let mut dp = DataPlane::new(true);
         let answers = dp.observe_dns_response(&bytes, 0).unwrap();
-        assert_eq!(
-            (answers.name.as_str(), answers.addresses.len()),
-            ("ads.example.com", 1)
-        );
+        assert_eq!((answers.name.as_str(), answers.addresses.len()), ("ads.example.com", 1));
         let mut f = flow(1, 6, "5.6.7.8:80", None);
         dp.attribute_hostname(&mut f, 10);
-        assert_eq!(
-            (f.hostname.as_deref(), f.hostname_source),
-            (Some("ads.example.com"), Some(HostnameSource::Dns))
-        );
+        assert_eq!((f.hostname.as_deref(), f.hostname_source), (Some("ads.example.com"), Some(HostnameSource::Dns)));
         let mut late = flow(2, 6, "5.6.7.8:80", None);
         dp.attribute_hostname(&mut late, 100_000);
         assert_eq!(late.hostname, None, "expired");

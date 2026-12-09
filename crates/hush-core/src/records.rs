@@ -56,13 +56,7 @@ pub enum Tone {
 
 impl Tone {
     /// Every tone, in menu order.
-    pub const ALL: [Tone; 5] = [
-        Tone::Tick,
-        Tone::Chime,
-        Tone::Buzz,
-        Tone::Rise,
-        Tone::Geiger,
-    ];
+    pub const ALL: [Tone; 5] = [Tone::Tick, Tone::Chime, Tone::Buzz, Tone::Rise, Tone::Geiger];
 
     /// Whether the sound depends on the amount of data transferred.
     pub fn scales_with_volume(self) -> bool {
@@ -286,12 +280,7 @@ impl Resolver {
     pub fn presets() -> Vec<Resolver> {
         let ips = |v: &[&str]| v.iter().filter_map(|s| s.parse().ok()).collect::<Vec<_>>();
         let quad9 = ips(&["9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9"]);
-        let cloudflare = ips(&[
-            "1.1.1.1",
-            "1.0.0.1",
-            "2606:4700:4700::1111",
-            "2606:4700:4700::1001",
-        ]);
+        let cloudflare = ips(&["1.1.1.1", "1.0.0.1", "2606:4700:4700::1111", "2606:4700:4700::1001"]);
         let mullvad = ips(&["194.242.2.2", "2a07:e340::2"]);
         vec![
             Resolver {
@@ -403,12 +392,7 @@ impl Default for Settings {
             traffic_retention_months: 12,
             sounds: true,
             deny_tone: None,
-            dns: DnsSettings {
-                enabled: false,
-                primary,
-                fallback: None,
-                use_system_when_unavailable: true,
-            },
+            dns: DnsSettings { enabled: false, primary, fallback: None, use_system_when_unavailable: true },
             approve_subscription_allows: true,
         }
     }

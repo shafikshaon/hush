@@ -12,10 +12,7 @@ use std::cell::Cell;
 
 use common::*;
 use hush_core::net::{IpNet, NetworkContext};
-use hush_core::{
-    Action, AppGroup, Blocklist, Engine, GroupId, GroupMembers, ListId, ProcessMatcher,
-    RemoteMatcher, Rule, RuleSet,
-};
+use hush_core::{Action, AppGroup, Blocklist, Engine, GroupId, GroupMembers, ListId, ProcessMatcher, RemoteMatcher, Rule, RuleSet};
 
 thread_local! {
     static ARMED: Cell<bool> = const { Cell::new(false) };
@@ -56,21 +53,9 @@ fn decide_does_not_allocate() {
     let a = signed("/Applications/A.app/Contents/MacOS/A", "T1", "com.a");
     let b = proc("/usr/bin/b");
     let mut rules = vec![
-        Rule::new(
-            1,
-            Action::Allow,
-            RemoteMatcher::Domains(vec!["example.com".into()]),
-        ),
-        Rule::new(
-            2,
-            Action::Deny,
-            RemoteMatcher::Hosts(vec!["ads.example.com".into()]),
-        ),
-        Rule::new(
-            3,
-            Action::Deny,
-            RemoteMatcher::Addresses(vec!["10.0.0.0/8".parse::<IpNet>().unwrap()]),
-        ),
+        Rule::new(1, Action::Allow, RemoteMatcher::Domains(vec!["example.com".into()])),
+        Rule::new(2, Action::Deny, RemoteMatcher::Hosts(vec!["ads.example.com".into()])),
+        Rule::new(3, Action::Deny, RemoteMatcher::Addresses(vec!["10.0.0.0/8".parse::<IpNet>().unwrap()])),
         Rule::new(4, Action::Allow, RemoteMatcher::LocalNetwork),
         Rule::new(5, Action::Ask, RemoteMatcher::Any),
     ];
@@ -78,20 +63,9 @@ fn decide_does_not_allocate() {
     rules[4].process = ProcessMatcher::Group(GroupId(1));
     let set = RuleSet {
         rules,
-        app_groups: vec![AppGroup {
-            id: GroupId(1),
-            members: GroupMembers::PathPrefix("/Applications/".into()),
-        }],
-        blocklists: vec![Blocklist {
-            id: ListId(1),
-            enabled: true,
-            domains: vec!["tracker.test".into()],
-            ..Blocklist::default()
-        }],
-        network: NetworkContext {
-            dns_servers: vec![ip("9.9.9.9")],
-            local_networks: vec!["192.168.1.0/24".parse().unwrap()],
-        },
+        app_groups: vec![AppGroup { id: GroupId(1), members: GroupMembers::PathPrefix("/Applications/".into()) }],
+        blocklists: vec![Blocklist { id: ListId(1), enabled: true, domains: vec!["tracker.test".into()], ..Blocklist::default() }],
+        network: NetworkContext { dns_servers: vec![ip("9.9.9.9")], local_networks: vec!["192.168.1.0/24".parse().unwrap()] },
         ..RuleSet::default()
     };
     let (engine, _) = Engine::build(&set).unwrap();

@@ -13,9 +13,8 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 
 use crate::model::{
-    Action, AppGroup, CodeId, Connection, Decision, Direction, GroupId, GroupMembers, ListId,
-    Matched, OwnerMatch, PortRange, Priority, ProcessIdentity, ProcessKey, ProcessMatcher,
-    RemoteMatcher, Rule, RuleId, RuleSet, UnixTime,
+    Action, AppGroup, CodeId, Connection, Decision, Direction, GroupId, GroupMembers, ListId, Matched, OwnerMatch, PortRange, Priority,
+    ProcessIdentity, ProcessKey, ProcessMatcher, RemoteMatcher, Rule, RuleId, RuleSet, UnixTime,
 };
 use crate::name::{self, NameError};
 use crate::net::{IpNet, NetworkContext, canonical, mask4, mask6};
@@ -85,12 +84,7 @@ pub fn validate_rule(rule: &Rule) -> Result<(), RuleError> {
 pub(crate) fn rule_is_active(set: &RuleSet, rule: &Rule) -> bool {
     rule.enabled
         && rule.profile.is_none_or(|p| set.profile == Some(p))
-        && rule.group.is_none_or(|g| {
-            set.rule_groups
-                .iter()
-                .find(|x| x.id == g)
-                .is_none_or(|x| x.enabled)
-        })
+        && rule.group.is_none_or(|g| set.rule_groups.iter().find(|x| x.id == g).is_none_or(|x| x.enabled))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -103,13 +97,8 @@ enum Special {
 }
 
 /// Remote slots in precedence order (most specific first) for special kinds.
-const SPECIALS: [(Special, u8); 5] = [
-    (Special::DnsServers, 5),
-    (Special::Broadcast, 4),
-    (Special::Multicast, 3),
-    (Special::Bonjour, 2),
-    (Special::LocalNetwork, 1),
-];
+const SPECIALS: [(Special, u8); 5] =
+    [(Special::DnsServers, 5), (Special::Broadcast, 4), (Special::Multicast, 3), (Special::Bonjour, 2), (Special::LocalNetwork, 1)];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Slot {
@@ -196,11 +185,7 @@ impl Engine {
             groups: new_map(),
             system_groups: Vec::new(),
             prefix_groups: Vec::new(),
-            lists: Lists {
-                v4: (0..=32).map(|_| new_map()).collect(),
-                v6: (0..=128).map(|_| new_map()).collect(),
-                ..Lists::default()
-            },
+            lists: Lists { v4: (0..=32).map(|_| new_map()).collect(), v6: (0..=128).map(|_| new_map()).collect(), ..Lists::default() },
             v4_lens: Vec::new(),
             v6_lens: Vec::new(),
             network: set.network.clone(),
@@ -272,11 +257,7 @@ impl Engine {
             }
             slots.sort_unstable();
             slots.dedup();
-            let target = if rule.priority == Priority::High {
-                &mut e.high
-            } else {
-                &mut e.regular
-            };
+            let target = if rule.priority == Priority::High { &mut e.high } else { &mut e.regular };
             for slot in slots {
                 target.entry((slot, sel)).or_default().push(index);
             }
@@ -297,10 +278,7 @@ impl Engine {
         for (pos, list) in enabled_lists.iter().enumerate() {
             let bit = 1u64 << pos;
             e.lists.ids.push(list.id);
-            for (src, dst) in [
-                (&list.hosts, &mut e.lists.hosts),
-                (&list.domains, &mut e.lists.domains),
-            ] {
+            for (src, dst) in [(&list.hosts, &mut e.lists.hosts), (&list.domains, &mut e.lists.domains)] {
                 for n in src {
                     match name::normalize(n) {
                         Ok(n) => *dst.entry(n.into_boxed_str()).or_default() |= bit,
@@ -321,14 +299,8 @@ impl Engine {
                 }
             }
         }
-        e.v4_lens = (0..=32u8)
-            .rev()
-            .filter(|l| v4_lens[usize::from(*l)])
-            .collect();
-        e.v6_lens = (0..=128u8)
-            .rev()
-            .filter(|l| v6_lens[usize::from(*l)])
-            .collect();
+        e.v4_lens = (0..=32u8).rev().filter(|l| v4_lens[usize::from(*l)]).collect();
+        e.v6_lens = (0..=128u8).rev().filter(|l| v6_lens[usize::from(*l)]).collect();
         Ok((e, report))
     }
 
@@ -357,12 +329,7 @@ impl Engine {
     /// Decides a connection. `None` means nothing matched; the caller applies
     /// the alert or Silent Mode policy.
     pub fn decide(&self, c: &Connection<'_>, now: UnixTime) -> Option<Decision> {
-        let to_decision =
-            |(specificity, action, matched): (Specificity, Action, Matched)| Decision {
-                action,
-                matched,
-                specificity,
-            };
+        let to_decision = |(specificity, action, matched): (Specificity, Action, Matched)| Decision { action, matched, specificity };
         if !self.high.is_empty()
             && let Some(best) = self.scan(&self.high, false, c, now)
         {
@@ -371,13 +338,7 @@ impl Engine {
         self.scan(&self.regular, true, c, now).map(to_decision)
     }
 
-    fn scan(
-        &self,
-        index: &Map<(Slot, ProcSel), Vec<u32>>,
-        with_lists: bool,
-        c: &Connection<'_>,
-        now: UnixTime,
-    ) -> Best {
+    fn scan(&self, index: &Map<(Slot, ProcSel), Vec<u32>>, with_lists: bool, c: &Connection<'_>, now: UnixTime) -> Best {
         let with_lists = with_lists && c.direction == Direction::Outgoing;
         let mut best: Best = None;
         let ip = canonical(c.remote_ip);
@@ -417,10 +378,7 @@ impl Engine {
 
         // Names are only known, and only trusted, for outgoing connections.
         if let (Some(host), Direction::Outgoing) = (c.hostname, c.direction) {
-            debug_assert!(
-                name::is_normalized(host),
-                "hostname must be normalized: {host:?}"
-            );
+            debug_assert!(name::is_normalized(host), "hostname must be normalized: {host:?}");
             if let Some(id) = self.names.get(host) {
                 self.probe(index, Slot::Host(*id), 7, 0, c, now, &mut best);
             }
@@ -481,12 +439,7 @@ impl Engine {
     fn offer_lists(&self, mask: u64, rank: u8, precision: u16, best: &mut Best) {
         let pos = mask.trailing_zeros() as usize;
         if let Some(id) = self.lists.ids.get(pos) {
-            offer(
-                best,
-                list_traits(pos).with_remote(rank, precision),
-                Action::Deny,
-                Matched::Blocklist(*id),
-            );
+            offer(best, list_traits(pos).with_remote(rank, precision), Action::Deny, Matched::Blocklist(*id));
         }
     }
 
@@ -510,12 +463,7 @@ impl Engine {
                     continue;
                 };
                 if self.passes(r, c, now) {
-                    offer(
-                        best,
-                        r.traits.with_remote(rank, precision),
-                        r.action,
-                        Matched::Rule(r.id),
-                    );
+                    offer(best, r.traits.with_remote(rank, precision), r.action, Matched::Rule(r.id));
                 }
             }
         };
@@ -528,11 +476,7 @@ impl Engine {
 
     fn for_each_sel(&self, p: &ProcessIdentity, f: &mut impl FnMut(ProcSel)) {
         let path_id = self.path_ids.get(&*p.path).copied();
-        let code_id = p
-            .code_id
-            .as_ref()
-            .and_then(|c| self.code_ids.get(c))
-            .copied();
+        let code_id = p.code_id.as_ref().and_then(|c| self.code_ids.get(c)).copied();
         for id in [path_id, code_id].into_iter().flatten() {
             f(ProcSel::Key(id));
             for g in &self.key_groups[id as usize] {
@@ -570,15 +514,8 @@ impl Engine {
                 OwnerMatch::User(u) => c.app.uid == u,
             }
             && match &r.via {
-                Some(v) => {
-                    self.matches_process(&r.process, c.app)
-                        && c.helper.is_some_and(|h| h.has_key(v))
-                }
-                None => {
-                    self.matches_process(&r.process, c.app)
-                        || c.helper
-                            .is_some_and(|h| self.matches_process(&r.process, h))
-                }
+                Some(v) => self.matches_process(&r.process, c.app) && c.helper.is_some_and(|h| h.has_key(v)),
+                None => self.matches_process(&r.process, c.app) || c.helper.is_some_and(|h| self.matches_process(&r.process, h)),
             }
     }
 }

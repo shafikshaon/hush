@@ -8,12 +8,12 @@
 use std::path::Path;
 
 use hush_core::{
-    AppGroup, BlocklistInfo, CodeId, Direction, GroupId, ListId, Profile, ProfileId, RuleGroupId,
-    RuleGroupInfo, RuleId, RuleRecord, Settings, UnixTime,
+    AppGroup, BlocklistInfo, CodeId, Direction, GroupId, ListId, Profile, ProfileId, RuleGroupId, RuleGroupInfo, RuleId, RuleRecord,
+    Settings, UnixTime,
 };
 use hush_ipc::{
-    AppGroupInfo, AppInfo, ConnectionEvent, ConnectionQuery, DecidedBy, DnsQuery, DnsRecord,
-    Location, Resolution, TrafficPoint, TrafficQuery, Verdict,
+    AppGroupInfo, AppInfo, ConnectionEvent, ConnectionQuery, DecidedBy, DnsQuery, DnsRecord, Location, Resolution, TrafficPoint,
+    TrafficQuery, Verdict,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -205,14 +205,7 @@ impl Store {
 
     /// Stored settings, or defaults.
     pub fn settings(&self) -> Result<Settings> {
-        let v: Option<String> = self
-            .db
-            .query_row(
-                "SELECT value FROM setting WHERE key = 'settings'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?;
+        let v: Option<String> = self.db.query_row("SELECT value FROM setting WHERE key = 'settings'", [], |r| r.get(0)).optional()?;
         Ok(match v {
             Some(v) => serde_json::from_str(&v)?,
             None => Settings::default(),
@@ -221,17 +214,12 @@ impl Store {
 
     /// Replaces settings.
     pub fn put_settings(&self, s: &Settings) -> Result<()> {
-        self.db.execute(
-            "INSERT OR REPLACE INTO setting(key, value) VALUES('settings', ?1)",
-            params![serde_json::to_string(s)?],
-        )?;
+        self.db.execute("INSERT OR REPLACE INTO setting(key, value) VALUES('settings', ?1)", params![serde_json::to_string(s)?])?;
         Ok(())
     }
 
     fn list_json<T: for<'de> Deserialize<'de>>(&self, table: &str) -> Result<Vec<T>> {
-        let mut stmt = self
-            .db
-            .prepare(&format!("SELECT body FROM {table} ORDER BY id"))?;
+        let mut stmt = self.db.prepare(&format!("SELECT body FROM {table} ORDER BY id"))?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         let mut out = Vec::new();
         for row in rows {
@@ -241,11 +229,7 @@ impl Store {
     }
 
     fn next_id(&self, table: &str) -> Result<u64> {
-        let max: i64 = self.db.query_row(
-            &format!("SELECT COALESCE(MAX(id), 0) FROM {table}"),
-            [],
-            |r| r.get(0),
-        )?;
+        let max: i64 = self.db.query_row(&format!("SELECT COALESCE(MAX(id), 0) FROM {table}"), [], |r| r.get(0))?;
         Ok(to_u64(max) + 1)
     }
 
@@ -259,16 +243,8 @@ impl Store {
 
     /// All rules, with current hit statistics.
     pub fn rules(&self) -> Result<Vec<RuleRecord>> {
-        let mut stmt = self
-            .db
-            .prepare("SELECT body, hit_count, last_hit FROM rule ORDER BY id")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, Option<i64>>(2)?,
-            ))
-        })?;
+        let mut stmt = self.db.prepare("SELECT body, hit_count, last_hit FROM rule ORDER BY id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<i64>>(2)?)))?;
         let mut out = Vec::new();
         for row in rows {
             let (body, hits, last) = row?;
@@ -288,12 +264,7 @@ impl Store {
         self.db.execute(
             "INSERT INTO rule(id, body, hit_count, last_hit) VALUES(?1, ?2, ?3, ?4)
              ON CONFLICT(id) DO UPDATE SET body = excluded.body",
-            params![
-                to_i64(rec.rule.id.0),
-                serde_json::to_string(rec)?,
-                to_i64(rec.meta.hit_count),
-                rec.meta.last_hit.map(to_i64)
-            ],
+            params![to_i64(rec.rule.id.0), serde_json::to_string(rec)?, to_i64(rec.meta.hit_count), rec.meta.last_hit.map(to_i64)],
         )?;
         Ok(())
     }
@@ -301,15 +272,15 @@ impl Store {
     /// Deletes rules.
     pub fn delete_rules(&self, ids: &[RuleId]) -> Result<()> {
         for id in ids {
-            self.db
-                .execute("DELETE FROM rule WHERE id = ?1", params![to_i64(id.0)])?;
+            self.db.execute("DELETE FROM rule WHERE id = ?1", params![to_i64(id.0)])?;
         }
         Ok(())
     }
 
     /// Adds hits to rules.
     pub fn record_hits(&self, hits: &[(RuleId, u64, UnixTime)]) -> Result<()> {
-        let mut stmt = self.db.prepare("UPDATE rule SET hit_count = hit_count + ?2, last_hit = MAX(COALESCE(last_hit, 0), ?3) WHERE id = ?1")?;
+        let mut stmt =
+            self.db.prepare("UPDATE rule SET hit_count = hit_count + ?2, last_hit = MAX(COALESCE(last_hit, 0), ?3) WHERE id = ?1")?;
         for (id, n, ts) in hits {
             stmt.execute(params![to_i64(id.0), to_i64(*n), to_i64(*ts)])?;
         }
@@ -331,17 +302,9 @@ impl Store {
 
     /// Deletes a rule group and its rules.
     pub fn delete_rule_group(&self, id: RuleGroupId) -> Result<()> {
-        let doomed: Vec<RuleId> = self
-            .rules()?
-            .into_iter()
-            .filter(|r| r.rule.group == Some(id))
-            .map(|r| r.rule.id)
-            .collect();
+        let doomed: Vec<RuleId> = self.rules()?.into_iter().filter(|r| r.rule.group == Some(id)).map(|r| r.rule.id).collect();
         self.delete_rules(&doomed)?;
-        self.db.execute(
-            "DELETE FROM rule_group WHERE id = ?1",
-            params![i64::from(id.0)],
-        )?;
+        self.db.execute("DELETE FROM rule_group WHERE id = ?1", params![i64::from(id.0)])?;
         Ok(())
     }
 
@@ -360,10 +323,7 @@ impl Store {
 
     /// Deletes an application group.
     pub fn delete_app_group(&self, id: GroupId) -> Result<()> {
-        self.db.execute(
-            "DELETE FROM app_group WHERE id = ?1",
-            params![i64::from(id.0)],
-        )?;
+        self.db.execute("DELETE FROM app_group WHERE id = ?1", params![i64::from(id.0)])?;
         Ok(())
     }
 
@@ -382,17 +342,9 @@ impl Store {
 
     /// Deletes a profile and the rules limited to it.
     pub fn delete_profile(&self, id: ProfileId) -> Result<()> {
-        let doomed: Vec<RuleId> = self
-            .rules()?
-            .into_iter()
-            .filter(|r| r.rule.profile == Some(id))
-            .map(|r| r.rule.id)
-            .collect();
+        let doomed: Vec<RuleId> = self.rules()?.into_iter().filter(|r| r.rule.profile == Some(id)).map(|r| r.rule.id).collect();
         self.delete_rules(&doomed)?;
-        self.db.execute(
-            "DELETE FROM profile WHERE id = ?1",
-            params![i64::from(id.0)],
-        )?;
+        self.db.execute("DELETE FROM profile WHERE id = ?1", params![i64::from(id.0)])?;
         Ok(())
     }
 
@@ -411,10 +363,7 @@ impl Store {
 
     /// Deletes a blocklist source.
     pub fn delete_blocklist(&self, id: ListId) -> Result<()> {
-        self.db.execute(
-            "DELETE FROM blocklist WHERE id = ?1",
-            params![i64::from(id.0)],
-        )?;
+        self.db.execute("DELETE FROM blocklist WHERE id = ?1", params![i64::from(id.0)])?;
         Ok(())
     }
 
@@ -462,10 +411,7 @@ impl Store {
     /// Row ID for an app, creating it if needed.
     pub fn app_id(&self, app: &AppInfo) -> Result<i64> {
         let (team, sid) = match &app.code_id {
-            Some(c) => (
-                c.team.as_deref().unwrap_or("").to_owned(),
-                c.signing_id.to_string(),
-            ),
+            Some(c) => (c.team.as_deref().unwrap_or("").to_owned(), c.signing_id.to_string()),
             None => (String::new(), String::new()),
         };
         self.db.execute(
@@ -481,12 +427,7 @@ impl Store {
     }
 
     /// Row ID for a remote end, creating it if needed.
-    pub fn remote_id(
-        &self,
-        host: Option<&str>,
-        ip: std::net::IpAddr,
-        loc: &Location,
-    ) -> Result<i64> {
+    pub fn remote_id(&self, host: Option<&str>, ip: std::net::IpAddr, loc: &Location) -> Result<i64> {
         let host = host.unwrap_or("");
         self.db.execute(
             "INSERT INTO remote(host, ip, country, city, lat, lon) VALUES(?1, ?2, ?3, ?4, ?5, ?6)
@@ -494,20 +435,11 @@ impl Store {
              lat = COALESCE(excluded.lat, lat), lon = COALESCE(excluded.lon, lon)",
             params![host, ip.to_string(), loc.country, loc.city, loc.lat, loc.lon],
         )?;
-        Ok(self.db.query_row(
-            "SELECT id FROM remote WHERE host = ?1 AND ip = ?2",
-            params![host, ip.to_string()],
-            |r| r.get(0),
-        )?)
+        Ok(self.db.query_row("SELECT id FROM remote WHERE host = ?1 AND ip = ?2", params![host, ip.to_string()], |r| r.get(0))?)
     }
 
     /// Logs a connection; returns its row ID.
-    pub fn insert_connection(
-        &self,
-        c: &ConnectionEvent,
-        app_id: i64,
-        remote_id: i64,
-    ) -> Result<i64> {
+    pub fn insert_connection(&self, c: &ConnectionEvent, app_id: i64, remote_id: i64) -> Result<i64> {
         self.db.execute(
             "INSERT INTO connection(ts, app_id, helper_path, remote_id, direction, protocol, remote_port, local_port, verdict, decided,
              host_source, bytes_in, bytes_out, pid, uid, open) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
@@ -552,25 +484,13 @@ impl Store {
 
     /// Marks every connection closed (after a restart, nothing is open).
     pub fn close_all_connections(&self) -> Result<()> {
-        self.db
-            .execute("UPDATE connection SET open = 0 WHERE open = 1", [])?;
+        self.db.execute("UPDATE connection SET open = 0 WHERE open = 1", [])?;
         Ok(())
     }
 
     /// Adds to the minute bucket containing `ts`.
-    pub fn add_traffic(
-        &self,
-        ts: UnixTime,
-        app_id: i64,
-        remote_id: i64,
-        d: TrafficDelta,
-    ) -> Result<()> {
-        let TrafficDelta {
-            bytes_in,
-            bytes_out,
-            allowed,
-            denied,
-        } = d;
+    pub fn add_traffic(&self, ts: UnixTime, app_id: i64, remote_id: i64, d: TrafficDelta) -> Result<()> {
+        let TrafficDelta { bytes_in, bytes_out, allowed, denied } = d;
         self.db.execute(
             "INSERT INTO traffic_minute(bucket, app_id, remote_id, bytes_in, bytes_out, allowed, denied) VALUES(?1,?2,?3,?4,?5,?6,?7)
              ON CONFLICT(bucket, app_id, remote_id) DO UPDATE SET bytes_in = bytes_in + excluded.bytes_in,
@@ -603,24 +523,11 @@ impl Store {
         let cutoff = |secs: u64| to_i64(now.saturating_sub(secs));
         let log = cutoff(u64::from(settings.log_retention_days) * 86_400);
         let months = u64::from(settings.traffic_retention_months.clamp(1, 12));
-        self.db.execute(
-            "DELETE FROM connection WHERE ts < ?1 AND open = 0",
-            params![log],
-        )?;
-        self.db
-            .execute("DELETE FROM dns_lookup WHERE ts < ?1", params![log])?;
-        self.db.execute(
-            "DELETE FROM traffic_minute WHERE bucket < ?1",
-            params![cutoff(MINUTE_RETENTION)],
-        )?;
-        self.db.execute(
-            "DELETE FROM traffic_hour WHERE bucket < ?1",
-            params![cutoff(HOUR_RETENTION)],
-        )?;
-        self.db.execute(
-            "DELETE FROM traffic_day WHERE bucket < ?1",
-            params![cutoff(months * 31 * 86_400)],
-        )?;
+        self.db.execute("DELETE FROM connection WHERE ts < ?1 AND open = 0", params![log])?;
+        self.db.execute("DELETE FROM dns_lookup WHERE ts < ?1", params![log])?;
+        self.db.execute("DELETE FROM traffic_minute WHERE bucket < ?1", params![cutoff(MINUTE_RETENTION)])?;
+        self.db.execute("DELETE FROM traffic_hour WHERE bucket < ?1", params![cutoff(HOUR_RETENTION)])?;
+        self.db.execute("DELETE FROM traffic_day WHERE bucket < ?1", params![cutoff(months * 31 * 86_400)])?;
         Ok(())
     }
 
@@ -659,16 +566,10 @@ impl Store {
             add(" AND c.ts < ?", vec![to_i64(u).into()]);
         }
         if let Some(a) = &q.app {
-            add(
-                " AND (a.name LIKE ? ESCAPE '\\' OR a.path LIKE ? ESCAPE '\\')",
-                vec![like(a).into(), like(a).into()],
-            );
+            add(" AND (a.name LIKE ? ESCAPE '\\' OR a.path LIKE ? ESCAPE '\\')", vec![like(a).into(), like(a).into()]);
         }
         if let Some(h) = &q.host {
-            add(
-                " AND (r.host LIKE ? ESCAPE '\\' OR r.ip LIKE ? ESCAPE '\\')",
-                vec![like(h).into(), like(h).into()],
-            );
+            add(" AND (r.host LIKE ? ESCAPE '\\' OR r.ip LIKE ? ESCAPE '\\')", vec![like(h).into(), like(h).into()]);
         }
         if let Some(c) = &q.country {
             add(" AND r.country = ?", vec![c.to_uppercase().into()]);
@@ -682,11 +583,7 @@ impl Store {
         if q.incoming_only {
             sql.push_str(" AND c.direction = 1");
         }
-        let limit = if q.limit == 0 {
-            1000
-        } else {
-            q.limit.min(100_000)
-        };
+        let limit = if q.limit == 0 { 1000 } else { q.limit.min(100_000) };
         sql.push_str(&format!(" ORDER BY c.ts DESC, c.id DESC LIMIT {limit}"));
         let mut stmt = self.db.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args), |r| {
@@ -706,10 +603,8 @@ impl Store {
                     app: AppInfo {
                         name: r.get(2)?,
                         path: r.get(3)?,
-                        code_id: (!sid.is_empty()).then(|| CodeId {
-                            team: (!team.is_empty()).then(|| team.into()),
-                            signing_id: sid.into(),
-                        }),
+                        code_id: (!sid.is_empty())
+                            .then(|| CodeId { team: (!team.is_empty()).then(|| team.into()), signing_id: sid.into() }),
                         pid,
                         uid,
                         is_system,
@@ -722,15 +617,9 @@ impl Store {
                         uid,
                         is_system: false,
                     }),
-                    direction: if r.get::<_, i64>(10)? == 1 {
-                        Direction::Incoming
-                    } else {
-                        Direction::Outgoing
-                    },
+                    direction: if r.get::<_, i64>(10)? == 1 { Direction::Incoming } else { Direction::Outgoing },
                     protocol: r.get(11)?,
-                    remote_ip: ip
-                        .parse()
-                        .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)),
+                    remote_ip: ip.parse().unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)),
                     remote_port: r.get(13)?,
                     local_port: r.get(14)?,
                     hostname: (!host.is_empty()).then_some(host),
@@ -740,12 +629,7 @@ impl Store {
                     bytes_in: to_u64(r.get(19)?),
                     bytes_out: to_u64(r.get(20)?),
                     open: r.get(21)?,
-                    location: Location {
-                        country: r.get(22)?,
-                        city: r.get(23)?,
-                        lat: r.get(24)?,
-                        lon: r.get(25)?,
-                    },
+                    location: Location { country: r.get(22)?, city: r.get(23)?, lat: r.get(24)?, lon: r.get(25)? },
                 },
                 decided,
                 source,
@@ -768,32 +652,24 @@ impl Store {
     pub fn traffic(&self, q: &TrafficQuery, now: UnixTime) -> Result<Vec<TrafficPoint>> {
         let span = q.to.saturating_sub(q.from);
         let age = now.saturating_sub(q.from);
-        let resolution = q
-            .resolution
-            .unwrap_or(if age <= MINUTE_RETENTION && span <= 6 * 3600 {
-                Resolution::Minute
-            } else if age <= HOUR_RETENTION && span <= 14 * 86_400 {
-                Resolution::Hour
-            } else {
-                Resolution::Day
-            });
+        let resolution = q.resolution.unwrap_or(if age <= MINUTE_RETENTION && span <= 6 * 3600 {
+            Resolution::Minute
+        } else if age <= HOUR_RETENTION && span <= 14 * 86_400 {
+            Resolution::Hour
+        } else {
+            Resolution::Day
+        });
         let (_, step) = traffic_table(resolution);
         let hour_start = now / 3600 * 3600;
         let day_start = now / 86_400 * 86_400;
         let sources: Vec<(&str, u64, u64)> = match resolution {
             Resolution::Minute => vec![("traffic_minute", 0, u64::MAX)],
-            Resolution::Hour => vec![
-                ("traffic_hour", 0, hour_start),
-                ("traffic_minute", hour_start, u64::MAX),
-            ],
-            Resolution::Day => vec![
-                ("traffic_day", 0, day_start),
-                ("traffic_hour", day_start, hour_start),
-                ("traffic_minute", hour_start, u64::MAX),
-            ],
+            Resolution::Hour => vec![("traffic_hour", 0, hour_start), ("traffic_minute", hour_start, u64::MAX)],
+            Resolution::Day => {
+                vec![("traffic_day", 0, day_start), ("traffic_hour", day_start, hour_start), ("traffic_minute", hour_start, u64::MAX)]
+            }
         };
-        let mut points: std::collections::BTreeMap<u64, TrafficPoint> =
-            std::collections::BTreeMap::new();
+        let mut points: std::collections::BTreeMap<u64, TrafficPoint> = std::collections::BTreeMap::new();
         for (table, lo, hi) in sources {
             let (lo, hi) = (lo.max(q.from), hi.min(q.to));
             if lo >= hi {
@@ -807,20 +683,11 @@ impl Store {
             );
             let mut stmt = self.db.prepare_cached(&sql)?;
             let rows = stmt.query_map(params![to_i64(lo), to_i64(hi), q.app], |r| {
-                Ok((
-                    to_u64(r.get(0)?),
-                    to_u64(r.get(1)?),
-                    to_u64(r.get(2)?),
-                    to_u64(r.get(3)?),
-                    to_u64(r.get(4)?),
-                ))
+                Ok((to_u64(r.get(0)?), to_u64(r.get(1)?), to_u64(r.get(2)?), to_u64(r.get(3)?), to_u64(r.get(4)?)))
             })?;
             for row in rows {
                 let (ts, bin, bout, allowed, denied) = row?;
-                let p = points.entry(ts).or_insert(TrafficPoint {
-                    ts,
-                    ..TrafficPoint::default()
-                });
+                let p = points.entry(ts).or_insert(TrafficPoint { ts, ..TrafficPoint::default() });
                 p.bytes_in += bin;
                 p.bytes_out += bout;
                 p.allowed += allowed;
@@ -841,43 +708,18 @@ impl Store {
 
     /// Searches the DNS log, newest first.
     pub fn dns(&self, q: &DnsQuery) -> Result<Vec<DnsRecord>> {
-        let limit = if q.limit == 0 {
-            1000
-        } else {
-            q.limit.min(100_000)
-        };
+        let limit = if q.limit == 0 { 1000 } else { q.limit.min(100_000) };
         let mut stmt = self.db.prepare(&format!(
             "SELECT ts, app, name, qtype, rcode, answers, resolver, millis FROM dns_lookup
              WHERE ts >= ?1 AND (?2 IS NULL OR name LIKE ?2 ESCAPE '\\' OR app LIKE ?2 ESCAPE '\\') ORDER BY ts DESC, id DESC LIMIT {limit}"
         ))?;
-        let rows = stmt.query_map(
-            params![to_i64(q.since.unwrap_or(0)), q.search.as_deref().map(like)],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get(6)?,
-                    r.get(7)?,
-                ))
-            },
-        )?;
+        let rows = stmt.query_map(params![to_i64(q.since.unwrap_or(0)), q.search.as_deref().map(like)], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get::<_, String>(5)?, r.get(6)?, r.get(7)?))
+        })?;
         let mut out = Vec::new();
         for row in rows {
             let (ts, app, name, qtype, rcode, answers, resolver, millis) = row?;
-            out.push(DnsRecord {
-                ts: to_u64(ts),
-                app,
-                name,
-                qtype,
-                rcode,
-                answers: serde_json::from_str(&answers)?,
-                resolver,
-                millis,
-            });
+            out.push(DnsRecord { ts: to_u64(ts), app, name, qtype, rcode, answers: serde_json::from_str(&answers)?, resolver, millis });
         }
         Ok(out)
     }
@@ -888,22 +730,11 @@ pub fn ensure_builtin_groups(store: &Store) -> Result<()> {
     let existing = store.app_groups()?;
     let builtin = [
         (1, "System processes", hush_core::GroupMembers::System),
-        (
-            2,
-            "Simulator",
-            hush_core::GroupMembers::PathPrefix("/Library/Developer/CoreSimulator/".into()),
-        ),
+        (2, "Simulator", hush_core::GroupMembers::PathPrefix("/Library/Developer/CoreSimulator/".into())),
     ];
     for (id, name, members) in builtin {
         if !existing.iter().any(|g| g.group.id.0 == id) {
-            store.put_app_group(&mut AppGroupInfo {
-                group: AppGroup {
-                    id: GroupId(id),
-                    members,
-                },
-                name: name.into(),
-                builtin: true,
-            })?;
+            store.put_app_group(&mut AppGroupInfo { group: AppGroup { id: GroupId(id), members }, name: name.into(), builtin: true })?;
         }
     }
     Ok(())

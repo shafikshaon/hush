@@ -9,6 +9,8 @@
 //! request bodies separately, so an unknown request gets
 //! [`Response::Unsupported`] instead of a dropped connection.
 
+#[cfg(feature = "async")]
+pub mod client;
 pub mod codec;
 pub mod ext;
 pub mod proto;
@@ -62,10 +64,7 @@ pub fn negotiate(client: Version) -> HelloReply {
     if client.major == VERSION.major {
         HelloReply::Accepted(VERSION)
     } else {
-        HelloReply::Refused(format!(
-            "protocol {}.x is not supported; this daemon speaks {}.{}",
-            client.major, VERSION.major, VERSION.minor
-        ))
+        HelloReply::Refused(format!("protocol {}.x is not supported; this daemon speaks {}.{}", client.major, VERSION.major, VERSION.minor))
     }
 }
 
@@ -75,13 +74,7 @@ mod tests {
 
     #[test]
     fn same_major_is_accepted() {
-        assert_eq!(
-            negotiate(Version { major: 1, minor: 7 }),
-            HelloReply::Accepted(VERSION)
-        );
-        assert!(matches!(
-            negotiate(Version { major: 2, minor: 0 }),
-            HelloReply::Refused(_)
-        ));
+        assert_eq!(negotiate(Version { major: 1, minor: 7 }), HelloReply::Accepted(VERSION));
+        assert!(matches!(negotiate(Version { major: 2, minor: 0 }), HelloReply::Refused(_)));
     }
 }

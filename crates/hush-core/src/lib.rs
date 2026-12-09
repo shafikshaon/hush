@@ -14,6 +14,7 @@ pub mod product;
 pub mod records;
 pub mod reference;
 pub mod tidy;
+pub mod time;
 
 pub use engine::{BuildReport, Engine};
 pub use model::*;

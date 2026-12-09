@@ -17,11 +17,7 @@ pub fn normalize(name: &str) -> Result<String, NameError> {
     let trimmed = name.trim();
     let trimmed = trimmed.strip_suffix('.').unwrap_or(trimmed);
     let lower = trimmed.to_ascii_lowercase();
-    if is_normalized(&lower) {
-        Ok(lower)
-    } else {
-        Err(NameError::Invalid(name.to_owned()))
-    }
+    if is_normalized(&lower) { Ok(lower) } else { Err(NameError::Invalid(name.to_owned())) }
 }
 
 /// True if `name` is already in the form [`normalize`] produces.
@@ -31,9 +27,7 @@ pub fn is_normalized(name: &str) -> bool {
         && name.split('.').all(|label| {
             !label.is_empty()
                 && label.len() <= 63
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+                && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
         })
 }
 
@@ -49,10 +43,7 @@ pub fn label_count(name: &str) -> u16 {
 
 /// Whether `host` is `domain` or one of its subdomains.
 pub fn in_domain(host: &str, domain: &str) -> bool {
-    host == domain
-        || (host.len() > domain.len()
-            && host.ends_with(domain)
-            && host.as_bytes()[host.len() - domain.len() - 1] == b'.')
+    host == domain || (host.len() > domain.len() && host.ends_with(domain) && host.as_bytes()[host.len() - domain.len() - 1] == b'.')
 }
 
 #[cfg(test)]
@@ -62,18 +53,8 @@ mod tests {
     #[test]
     fn normalizes() {
         assert_eq!(normalize(" WWW.Example.COM. ").unwrap(), "www.example.com");
-        assert_eq!(
-            normalize("_dmarc.example.com").unwrap(),
-            "_dmarc.example.com"
-        );
-        for bad in [
-            "",
-            ".",
-            "a..b",
-            "exa mple.com",
-            "ünicode.de",
-            &"a".repeat(64),
-        ] {
+        assert_eq!(normalize("_dmarc.example.com").unwrap(), "_dmarc.example.com");
+        for bad in ["", ".", "a..b", "exa mple.com", "ünicode.de", &"a".repeat(64)] {
             assert!(normalize(bad).is_err(), "{bad:?}");
         }
     }

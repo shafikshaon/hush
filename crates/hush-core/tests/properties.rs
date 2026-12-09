@@ -8,22 +8,13 @@ mod common;
 use common::*;
 use hush_core::net::{IpNet, NetworkContext};
 use hush_core::{
-    Action, AppGroup, Blocklist, Connection, Direction, DirectionMatch, Engine, GroupId,
-    GroupMembers, ListId, OwnerMatch, PortRange, Priority, ProcessIdentity, ProcessMatcher,
-    ProfileId, RemoteMatcher, Rule, RuleGroup, RuleGroupId, RuleSet, reference,
+    Action, AppGroup, Blocklist, Connection, Direction, DirectionMatch, Engine, GroupId, GroupMembers, ListId, OwnerMatch, PortRange,
+    Priority, ProcessIdentity, ProcessMatcher, ProfileId, RemoteMatcher, Rule, RuleGroup, RuleGroupId, RuleSet, reference,
 };
 use proptest::prelude::*;
 use proptest::sample::select;
 
-const NAMES: &[&str] = &[
-    "a.com",
-    "x.a.com",
-    "y.x.a.com",
-    "b.com",
-    "x.b.com",
-    "com",
-    "Bad Name",
-];
+const NAMES: &[&str] = &["a.com", "x.a.com", "y.x.a.com", "b.com", "x.b.com", "com", "Bad Name"];
 const IPS: &[&str] = &[
     "10.0.0.1",
     "10.0.0.200",
@@ -68,18 +59,9 @@ fn apps() -> Vec<ProcessIdentity> {
 
 fn groups(apps: &[ProcessIdentity]) -> Vec<AppGroup> {
     vec![
-        AppGroup {
-            id: GroupId(0),
-            members: GroupMembers::System,
-        },
-        AppGroup {
-            id: GroupId(1),
-            members: GroupMembers::Keys(vec![key(&apps[0]), key(&apps[1])]),
-        },
-        AppGroup {
-            id: GroupId(2),
-            members: GroupMembers::PathPrefix("/Applications/".into()),
-        },
+        AppGroup { id: GroupId(0), members: GroupMembers::System },
+        AppGroup { id: GroupId(1), members: GroupMembers::Keys(vec![key(&apps[0]), key(&apps[1])]) },
+        AppGroup { id: GroupId(2), members: GroupMembers::PathPrefix("/Applications/".into()) },
     ]
 }
 
@@ -97,11 +79,7 @@ fn arb_remote() -> impl Strategy<Value = RemoteMatcher> {
         Just(RemoteMatcher::DnsServers),
         strings(NAMES, 3).prop_map(RemoteMatcher::Domains),
         strings(NAMES, 3).prop_map(RemoteMatcher::Hosts),
-        proptest::collection::vec(
-            select(NETS).prop_map(|n| n.parse::<IpNet>().unwrap()),
-            0..=3
-        )
-        .prop_map(RemoteMatcher::Addresses),
+        proptest::collection::vec(select(NETS).prop_map(|n| n.parse::<IpNet>().unwrap()), 0..=3).prop_map(RemoteMatcher::Addresses),
     ]
 }
 
@@ -122,26 +100,15 @@ fn arb_rule() -> impl Strategy<Value = Rule> {
     let shape = (
         arb_process(),
         proptest::option::weighted(0.2, (0usize..4).prop_map(|i| key(&apps()[i]))),
-        select(vec![
-            OwnerMatch::Any,
-            OwnerMatch::System,
-            OwnerMatch::User(501),
-        ]),
-        select(vec![
-            DirectionMatch::Outgoing,
-            DirectionMatch::Incoming,
-            DirectionMatch::Both,
-        ]),
+        select(vec![OwnerMatch::Any, OwnerMatch::System, OwnerMatch::User(501)]),
+        select(vec![DirectionMatch::Outgoing, DirectionMatch::Incoming, DirectionMatch::Both]),
         arb_remote(),
     );
     let details = (
         select(vec![
             PortRange::ANY,
             PortRange::single(443),
-            PortRange {
-                first: 80,
-                last: 443,
-            },
+            PortRange { first: 80, last: 443 },
             PortRange::single(0),
             PortRange { first: 9, last: 1 },
         ]),
@@ -154,10 +121,7 @@ fn arb_rule() -> impl Strategy<Value = Rule> {
         select(vec![None, Some(ProfileId(1)), Some(ProfileId(2))]),
     );
     (shape, details).prop_map(
-        |(
-            (process, via, owner, direction, remote),
-            (ports, protocol, action, high, expires_at, enabled, group, profile),
-        )| Rule {
+        |((process, via, owner, direction, remote), (ports, protocol, action, high, expires_at, enabled, group, profile))| Rule {
             id: hush_core::RuleId(0),
             enabled,
             group,
@@ -170,11 +134,7 @@ fn arb_rule() -> impl Strategy<Value = Rule> {
             ports,
             protocol,
             action,
-            priority: if high {
-                Priority::High
-            } else {
-                Priority::Regular
-            },
+            priority: if high { Priority::High } else { Priority::Regular },
             expires_at,
         },
     )
@@ -185,10 +145,7 @@ fn arb_list() -> impl Strategy<Value = Blocklist> {
         any::<bool>(),
         strings(NAMES, 3),
         strings(NAMES, 3),
-        proptest::collection::vec(
-            select(NETS).prop_map(|n| n.parse::<IpNet>().unwrap()),
-            0..=2,
-        ),
+        proptest::collection::vec(select(NETS).prop_map(|n| n.parse::<IpNet>().unwrap()), 0..=2),
     )
         .prop_map(|(enabled, hosts, domains, networks)| Blocklist {
             id: ListId(0),
@@ -200,38 +157,22 @@ fn arb_list() -> impl Strategy<Value = Blocklist> {
 }
 
 fn arb_set() -> impl Strategy<Value = RuleSet> {
-    (
-        proptest::collection::vec(arb_rule(), 0..25),
-        proptest::collection::vec(arb_list(), 0..4),
-    )
-        .prop_map(|(mut rules, mut lists)| {
-            for (i, r) in rules.iter_mut().enumerate() {
-                r.id = hush_core::RuleId(i as u64 + 1);
-            }
-            for (i, l) in lists.iter_mut().enumerate() {
-                l.id = ListId(i as u32 + 1);
-            }
-            RuleSet {
-                rules,
-                rule_groups: vec![
-                    RuleGroup {
-                        id: RuleGroupId(0),
-                        enabled: true,
-                    },
-                    RuleGroup {
-                        id: RuleGroupId(1),
-                        enabled: false,
-                    },
-                ],
-                app_groups: groups(&apps()),
-                blocklists: lists,
-                network: NetworkContext {
-                    dns_servers: vec![ip("9.9.9.9")],
-                    local_networks: vec!["192.168.1.0/24".parse().unwrap()],
-                },
-                profile: Some(ProfileId(1)),
-            }
-        })
+    (proptest::collection::vec(arb_rule(), 0..25), proptest::collection::vec(arb_list(), 0..4)).prop_map(|(mut rules, mut lists)| {
+        for (i, r) in rules.iter_mut().enumerate() {
+            r.id = hush_core::RuleId(i as u64 + 1);
+        }
+        for (i, l) in lists.iter_mut().enumerate() {
+            l.id = ListId(i as u32 + 1);
+        }
+        RuleSet {
+            rules,
+            rule_groups: vec![RuleGroup { id: RuleGroupId(0), enabled: true }, RuleGroup { id: RuleGroupId(1), enabled: false }],
+            app_groups: groups(&apps()),
+            blocklists: lists,
+            network: NetworkContext { dns_servers: vec![ip("9.9.9.9")], local_networks: vec!["192.168.1.0/24".parse().unwrap()] },
+            profile: Some(ProfileId(1)),
+        }
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -255,15 +196,7 @@ fn arb_conn() -> impl Strategy<Value = Conn> {
         select(vec![443u16, 80, 0, 53, 5353]),
         proptest::option::of(select(&NAMES[..6]).prop_map(str::to_owned)),
     )
-        .prop_map(|(app, helper, direction, protocol, ip, port, host)| Conn {
-            app,
-            helper,
-            direction,
-            protocol,
-            ip,
-            port,
-            host,
-        })
+        .prop_map(|(app, helper, direction, protocol, ip, port, host)| Conn { app, helper, direction, protocol, ip, port, host })
 }
 
 fn with_conn<R>(c: &Conn, f: impl FnOnce(&Connection<'_>) -> R) -> R {

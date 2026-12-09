@@ -35,33 +35,19 @@ pub enum NetError {
 }
 
 pub(crate) fn mask4(len: u8) -> u32 {
-    if len == 0 {
-        0
-    } else {
-        u32::MAX << (32 - u32::from(len))
-    }
+    if len == 0 { 0 } else { u32::MAX << (32 - u32::from(len)) }
 }
 
 pub(crate) fn mask6(len: u8) -> u128 {
-    if len == 0 {
-        0
-    } else {
-        u128::MAX << (128 - u32::from(len))
-    }
+    if len == 0 { 0 } else { u128::MAX << (128 - u32::from(len)) }
 }
 
 impl IpNet {
     /// Builds a network, clearing host bits. Fails if `len` is too long.
     pub fn new(ip: IpAddr, len: u8) -> Result<Self, NetError> {
         match canonical(ip) {
-            IpAddr::V4(a) if len <= 32 => Ok(IpNet::V4 {
-                addr: u32::from(a) & mask4(len),
-                len,
-            }),
-            IpAddr::V6(a) if len <= 128 => Ok(IpNet::V6 {
-                addr: u128::from(a) & mask6(len),
-                len,
-            }),
+            IpAddr::V4(a) if len <= 32 => Ok(IpNet::V4 { addr: u32::from(a) & mask4(len), len }),
+            IpAddr::V6(a) if len <= 128 => Ok(IpNet::V6 { addr: u128::from(a) & mask6(len), len }),
             _ => Err(NetError::BadPrefix(format!("{ip}/{len}"))),
         }
     }
@@ -69,14 +55,8 @@ impl IpNet {
     /// A network holding exactly one address.
     pub fn host(ip: IpAddr) -> Self {
         match canonical(ip) {
-            IpAddr::V4(a) => IpNet::V4 {
-                addr: u32::from(a),
-                len: 32,
-            },
-            IpAddr::V6(a) => IpNet::V6 {
-                addr: u128::from(a),
-                len: 128,
-            },
+            IpAddr::V4(a) => IpNet::V4 { addr: u32::from(a), len: 32 },
+            IpAddr::V6(a) => IpNet::V6 { addr: u128::from(a), len: 128 },
         }
     }
 
@@ -156,11 +136,7 @@ pub fn range_to_nets(first: IpAddr, last: IpAddr) -> Vec<IpNet> {
         let mut out = Vec::new();
         while lo <= hi {
             // Largest block aligned at `lo` that does not pass `hi`.
-            let mut size = if lo == 0 {
-                bits
-            } else {
-                lo.trailing_zeros().min(bits)
-            };
+            let mut size = if lo == 0 { bits } else { lo.trailing_zeros().min(bits) };
             while size > 0 && (size >= 128 || lo + ((1u128 << size) - 1) > hi) {
                 size -= 1;
             }
@@ -174,24 +150,16 @@ pub fn range_to_nets(first: IpAddr, last: IpAddr) -> Vec<IpNet> {
         out
     }
     match (canonical(first), canonical(last)) {
-        (IpAddr::V4(a), IpAddr::V4(b)) if a <= b => {
-            split(u128::from(u32::from(a)), u128::from(u32::from(b)), 32)
-                .into_iter()
-                .map(|(n, len)| IpNet::V4 {
-                    addr: u32::try_from(n).unwrap_or(0),
-                    len,
-                })
-                .collect()
-        }
+        (IpAddr::V4(a), IpAddr::V4(b)) if a <= b => split(u128::from(u32::from(a)), u128::from(u32::from(b)), 32)
+            .into_iter()
+            .map(|(n, len)| IpNet::V4 { addr: u32::try_from(n).unwrap_or(0), len })
+            .collect(),
         (IpAddr::V6(a), IpAddr::V6(b)) if a <= b => {
             let (a, b) = (u128::from(a), u128::from(b));
             if a == 0 && b == u128::MAX {
                 return vec![IpNet::V6 { addr: 0, len: 0 }];
             }
-            split(a, b, 128)
-                .into_iter()
-                .map(|(n, len)| IpNet::V6 { addr: n, len })
-                .collect()
+            split(a, b, 128).into_iter().map(|(n, len)| IpNet::V6 { addr: n, len }).collect()
         }
         _ => Vec::new(),
     }
@@ -261,10 +229,7 @@ impl NetworkContext {
                 x & mask6(7) == 0xfc00 << 112 || x & mask6(10) == 0xfe80 << 112
             }
         };
-        private
-            || self.local_networks.iter().any(|n| n.contains(ip))
-            || Self::is_bonjour(ip)
-            || self.is_broadcast(ip)
+        private || self.local_networks.iter().any(|n| n.contains(ip)) || Self::is_bonjour(ip) || self.is_broadcast(ip)
     }
 }
 
@@ -291,10 +256,7 @@ mod tests {
 
     #[test]
     fn parses_and_masks() {
-        assert_eq!(
-            "10.1.2.3/8".parse::<IpNet>().unwrap().to_string(),
-            "10.0.0.0/8"
-        );
+        assert_eq!("10.1.2.3/8".parse::<IpNet>().unwrap().to_string(), "10.0.0.0/8");
         assert_eq!("::1".parse::<IpNet>().unwrap().prefix_len(), 128);
         assert!("10.0.0.0/33".parse::<IpNet>().is_err());
         assert!("10.0.0.0/x".parse::<IpNet>().is_err());
@@ -309,30 +271,16 @@ mod tests {
         assert!(n.contains(ip("::ffff:192.168.1.77")));
         assert!(!n.contains(ip("192.168.2.1")));
         assert!(!n.contains(ip("fe80::1")));
-        assert_eq!(
-            "::ffff:10.0.0.1".parse::<IpNet>().unwrap(),
-            "10.0.0.1".parse().unwrap()
-        );
+        assert_eq!("::ffff:10.0.0.1".parse::<IpNet>().unwrap(), "10.0.0.1".parse().unwrap());
     }
 
     #[test]
     fn ranges_become_minimal_cidrs() {
-        let show = |a: &str, b: &str| {
-            range_to_nets(ip(a), ip(b))
-                .iter()
-                .map(|n| n.to_string())
-                .collect::<Vec<_>>()
-        };
+        let show = |a: &str, b: &str| range_to_nets(ip(a), ip(b)).iter().map(|n| n.to_string()).collect::<Vec<_>>();
         assert_eq!(show("10.0.0.0", "10.0.0.255"), ["10.0.0.0/24"]);
-        assert_eq!(
-            show("10.0.0.1", "10.0.0.6"),
-            ["10.0.0.1/32", "10.0.0.2/31", "10.0.0.4/31", "10.0.0.6/32"]
-        );
+        assert_eq!(show("10.0.0.1", "10.0.0.6"), ["10.0.0.1/32", "10.0.0.2/31", "10.0.0.4/31", "10.0.0.6/32"]);
         assert_eq!(show("0.0.0.0", "255.255.255.255"), ["0.0.0.0/0"]);
-        assert_eq!(
-            show("::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
-            ["::/0"]
-        );
+        assert_eq!(show("::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"), ["::/0"]);
         assert_eq!(show("2001:db8::", "2001:db8::ffff"), ["2001:db8::/112"]);
         assert!(show("10.0.0.9", "10.0.0.1").is_empty());
         assert!(show("10.0.0.1", "::1").is_empty());
@@ -340,10 +288,7 @@ mod tests {
 
     #[test]
     fn classifies_special_addresses() {
-        let ctx = NetworkContext {
-            dns_servers: vec![ip("9.9.9.9")],
-            local_networks: vec!["100.64.5.0/24".parse().unwrap()],
-        };
+        let ctx = NetworkContext { dns_servers: vec![ip("9.9.9.9")], local_networks: vec!["100.64.5.0/24".parse().unwrap()] };
         assert!(NetworkContext::is_bonjour(ip("224.0.0.251")));
         assert!(NetworkContext::is_bonjour(ip("ff02::fb")));
         assert!(NetworkContext::is_multicast(ip("239.1.1.1")));
@@ -351,16 +296,7 @@ mod tests {
         assert!(ctx.is_broadcast(ip("100.64.5.255")));
         assert!(!ctx.is_broadcast(ip("100.64.6.255")));
         assert!(ctx.is_dns_server(ip("9.9.9.9")));
-        for local in [
-            "10.1.1.1",
-            "172.16.0.1",
-            "192.168.0.1",
-            "169.254.1.1",
-            "fd00::1",
-            "fe80::1",
-            "100.64.5.9",
-            "224.0.0.251",
-        ] {
+        for local in ["10.1.1.1", "172.16.0.1", "192.168.0.1", "169.254.1.1", "fd00::1", "fe80::1", "100.64.5.9", "224.0.0.251"] {
             assert!(ctx.is_local_network(ip(local)), "{local}");
         }
         for remote in ["8.8.8.8", "2001:db8::1", "100.64.6.1", "239.1.1.1"] {
