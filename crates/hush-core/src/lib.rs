@@ -5,6 +5,7 @@
 //! `docs/DESIGN.md` section 8 and implemented in [`precedence`].
 
 pub mod engine;
+pub mod lsrules;
 pub mod model;
 pub mod name;
 pub mod net;

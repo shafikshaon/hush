@@ -149,6 +149,54 @@ impl FromStr for IpNet {
     }
 }
 
+/// The smallest set of CIDR networks covering exactly `first..=last`.
+/// Returns an empty list if the addresses are of different families or reversed.
+pub fn range_to_nets(first: IpAddr, last: IpAddr) -> Vec<IpNet> {
+    fn split(mut lo: u128, hi: u128, bits: u32) -> Vec<(u128, u8)> {
+        let mut out = Vec::new();
+        while lo <= hi {
+            // Largest block aligned at `lo` that does not pass `hi`.
+            let mut size = if lo == 0 {
+                bits
+            } else {
+                lo.trailing_zeros().min(bits)
+            };
+            while size > 0 && (size >= 128 || lo + ((1u128 << size) - 1) > hi) {
+                size -= 1;
+            }
+            out.push((lo, u8::try_from(bits - size).unwrap_or(0)));
+            let step = if size >= 128 { break } else { 1u128 << size };
+            match lo.checked_add(step) {
+                Some(n) => lo = n,
+                None => break,
+            }
+        }
+        out
+    }
+    match (canonical(first), canonical(last)) {
+        (IpAddr::V4(a), IpAddr::V4(b)) if a <= b => {
+            split(u128::from(u32::from(a)), u128::from(u32::from(b)), 32)
+                .into_iter()
+                .map(|(n, len)| IpNet::V4 {
+                    addr: u32::try_from(n).unwrap_or(0),
+                    len,
+                })
+                .collect()
+        }
+        (IpAddr::V6(a), IpAddr::V6(b)) if a <= b => {
+            let (a, b) = (u128::from(a), u128::from(b));
+            if a == 0 && b == u128::MAX {
+                return vec![IpNet::V6 { addr: 0, len: 0 }];
+            }
+            split(a, b, 128)
+                .into_iter()
+                .map(|(n, len)| IpNet::V6 { addr: n, len })
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Turns IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`) into IPv4.
 pub fn canonical(ip: IpAddr) -> IpAddr {
     match ip {
@@ -265,6 +313,29 @@ mod tests {
             "::ffff:10.0.0.1".parse::<IpNet>().unwrap(),
             "10.0.0.1".parse().unwrap()
         );
+    }
+
+    #[test]
+    fn ranges_become_minimal_cidrs() {
+        let show = |a: &str, b: &str| {
+            range_to_nets(ip(a), ip(b))
+                .iter()
+                .map(|n| n.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(show("10.0.0.0", "10.0.0.255"), ["10.0.0.0/24"]);
+        assert_eq!(
+            show("10.0.0.1", "10.0.0.6"),
+            ["10.0.0.1/32", "10.0.0.2/31", "10.0.0.4/31", "10.0.0.6/32"]
+        );
+        assert_eq!(show("0.0.0.0", "255.255.255.255"), ["0.0.0.0/0"]);
+        assert_eq!(
+            show("::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+            ["::/0"]
+        );
+        assert_eq!(show("2001:db8::", "2001:db8::ffff"), ["2001:db8::/112"]);
+        assert!(show("10.0.0.9", "10.0.0.1").is_empty());
+        assert!(show("10.0.0.1", "::1").is_empty());
     }
 
     #[test]

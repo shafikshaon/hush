@@ -128,3 +128,40 @@ pub fn decide(set: &RuleSet, c: &Connection<'_>, now: UnixTime) -> Option<Decisi
     // High priority is the first precedence field, so it is already handled by the comparison.
     best
 }
+
+/// Every rule and blocklist that matches, most specific first. Used by the
+/// inspector to show why a connection was decided the way it was.
+pub fn all_matches(set: &RuleSet, c: &Connection<'_>, now: UnixTime) -> Vec<Decision> {
+    let mut out = Vec::new();
+    for r in &set.rules {
+        if rule_applies(set, r, c, now)
+            && let Some((rank, precision)) = remote_match(set, &r.remote, c)
+        {
+            out.push(Decision {
+                action: r.action,
+                matched: Matched::Rule(r.id),
+                specificity: rule_traits(r).with_remote(rank, precision),
+            });
+        }
+    }
+    if c.direction == Direction::Outgoing {
+        for (pos, list) in set.blocklists.iter().filter(|l| l.enabled).enumerate() {
+            let found = [
+                remote_match(set, &RemoteMatcher::Hosts(list.hosts.clone()), c)
+                    .filter(|_| !list.hosts.is_empty()),
+                remote_match(set, &RemoteMatcher::Domains(list.domains.clone()), c)
+                    .filter(|_| !list.domains.is_empty()),
+                remote_match(set, &RemoteMatcher::Addresses(list.networks.clone()), c),
+            ];
+            if let Some((rank, precision)) = found.into_iter().flatten().max() {
+                out.push(Decision {
+                    action: Action::Deny,
+                    matched: Matched::Blocklist(list.id),
+                    specificity: list_traits(pos).with_remote(rank, precision),
+                });
+            }
+        }
+    }
+    out.sort_by_key(|d| std::cmp::Reverse(d.specificity));
+    out
+}

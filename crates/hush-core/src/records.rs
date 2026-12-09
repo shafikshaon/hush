@@ -17,8 +17,11 @@ pub enum Lifetime {
         /// Process start time, to tell reused PIDs apart.
         started: UnixTime,
     },
-    /// Until the daemon restarts (not persisted).
-    UntilRestart,
+    /// Until the Mac restarts.
+    UntilRestart {
+        /// Boot time when the rule was made; a different boot time means it has expired.
+        boot: UnixTime,
+    },
     /// Until this time; stored in [`Rule::expires_at`] too.
     Until(UnixTime),
 }

@@ -290,6 +290,7 @@ proptest! {
         for c in &conns {
             with_conn(c, |conn| {
                 prop_assert_eq!(engine.decide(conn, 100), reference::decide(&set, conn, 100), "connection {:?}", c);
+                prop_assert_eq!(reference::all_matches(&set, conn, 100).first().copied(), reference::decide(&set, conn, 100));
                 Ok(())
             })?;
         }
