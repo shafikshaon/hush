@@ -1,0 +1,412 @@
+//! Records that are stored and exchanged but not needed to match connections:
+//! rule metadata, groups, profiles, blocklist sources and settings.
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{ListId, ProfileId, Rule, RuleGroupId, UnixTime};
+
+/// How long a rule lives.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Lifetime {
+    /// Until deleted.
+    Forever,
+    /// Until the process that triggered it exits.
+    UntilQuit {
+        /// Process ID.
+        pid: u32,
+        /// Process start time, to tell reused PIDs apart.
+        started: UnixTime,
+    },
+    /// Until the daemon restarts (not persisted).
+    UntilRestart,
+    /// Until this time; stored in [`Rule::expires_at`] too.
+    Until(UnixTime),
+}
+
+/// Where a rule came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RuleOrigin {
+    /// Created in the rules editor or CLI.
+    User,
+    /// Created by answering a connection alert.
+    Alert,
+    /// Imported from a file.
+    Import,
+    /// Downloaded with a subscribed rule group.
+    Subscription,
+}
+
+/// A built-in tone. Tones marked as scaling get longer and higher with more data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Tone {
+    /// Short soft click.
+    Tick,
+    /// Two-note chime.
+    Chime,
+    /// Low buzz for denials.
+    Buzz,
+    /// Rising tone; pitch scales with data volume.
+    Rise,
+    /// Geiger-style clicks; count scales with data volume.
+    Geiger,
+}
+
+impl Tone {
+    /// Every tone, in menu order.
+    pub const ALL: [Tone; 5] = [
+        Tone::Tick,
+        Tone::Chime,
+        Tone::Buzz,
+        Tone::Rise,
+        Tone::Geiger,
+    ];
+
+    /// Whether the sound depends on the amount of data transferred.
+    pub fn scales_with_volume(self) -> bool {
+        matches!(self, Tone::Rise | Tone::Geiger)
+    }
+}
+
+/// Everything about a rule that matching does not need.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleMeta {
+    /// Free text.
+    pub notes: String,
+    /// Created.
+    pub created: UnixTime,
+    /// Last edited.
+    pub modified: UnixTime,
+    /// Lifetime.
+    pub lifetime: Lifetime,
+    /// Sound to play when this rule decides a connection.
+    pub sound: Option<Tone>,
+    /// Where it came from.
+    pub origin: RuleOrigin,
+    /// How often it decided a connection.
+    pub hit_count: u64,
+    /// When it last decided a connection.
+    pub last_hit: Option<UnixTime>,
+}
+
+impl RuleMeta {
+    /// Metadata for a rule created now.
+    pub fn new(origin: RuleOrigin, now: UnixTime) -> Self {
+        RuleMeta {
+            notes: String::new(),
+            created: now,
+            modified: now,
+            lifetime: Lifetime::Forever,
+            sound: None,
+            origin,
+            hit_count: 0,
+            last_hit: None,
+        }
+    }
+}
+
+/// A rule with its metadata, as stored.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleRecord {
+    /// The matching part.
+    pub rule: Rule,
+    /// Everything else.
+    pub meta: RuleMeta,
+}
+
+/// Where a rule group's rules come from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GroupSource {
+    /// Maintained here.
+    Local,
+    /// Downloaded from an HTTPS URL in `.lsrules` format.
+    Subscription {
+        /// HTTPS URL.
+        url: String,
+        /// Refresh interval.
+        interval: UpdateInterval,
+        /// Last successful download.
+        last_update: Option<UnixTime>,
+        /// HTTP validator.
+        etag: Option<String>,
+        /// Last error, if the last refresh failed.
+        error: Option<String>,
+    },
+}
+
+/// A named set of rules that can be switched on and off together.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleGroupInfo {
+    /// Identifier.
+    pub id: RuleGroupId,
+    /// Name.
+    pub name: String,
+    /// Description.
+    pub description: String,
+    /// On or off.
+    pub enabled: bool,
+    /// Origin.
+    pub source: GroupSource,
+}
+
+/// How often a remote source is refreshed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UpdateInterval {
+    /// Every hour.
+    Hourly,
+    /// Every day.
+    Daily,
+    /// Every week.
+    Weekly,
+    /// Only by hand.
+    Manual,
+}
+
+impl UpdateInterval {
+    /// Interval in seconds, or `None` for manual.
+    pub fn seconds(self) -> Option<u64> {
+        match self {
+            UpdateInterval::Hourly => Some(3600),
+            UpdateInterval::Daily => Some(86_400),
+            UpdateInterval::Weekly => Some(604_800),
+            UpdateInterval::Manual => None,
+        }
+    }
+}
+
+/// Text format of a blocklist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ListFormat {
+    /// `/etc/hosts` style: `0.0.0.0 name`. Entries block exact hosts.
+    Hosts,
+    /// One domain per line; blocks the domain and its subdomains.
+    Domains,
+    /// One address or CIDR network per line.
+    Addresses,
+    /// `.lsrules` JSON with `denied-remote-*` keys.
+    Lsrules,
+}
+
+/// A blocklist source and its state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlocklistInfo {
+    /// Identifier.
+    pub id: ListId,
+    /// Name.
+    pub name: String,
+    /// What it blocks.
+    pub description: String,
+    /// Download URL; `None` for a list kept locally.
+    pub url: Option<String>,
+    /// Format.
+    pub format: ListFormat,
+    /// Refresh interval.
+    pub interval: UpdateInterval,
+    /// On or off.
+    pub enabled: bool,
+    /// License, shown to the user.
+    pub license: String,
+    /// HTTP `ETag` of the stored copy.
+    pub etag: Option<String>,
+    /// HTTP `Last-Modified` of the stored copy.
+    pub last_modified: Option<String>,
+    /// Last successful refresh.
+    pub last_update: Option<UnixTime>,
+    /// Number of usable entries.
+    pub entries: u64,
+    /// Last error, if the last refresh failed.
+    pub error: Option<String>,
+}
+
+/// What switches a profile on automatically.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NetworkTrigger {
+    /// Joined this Wi-Fi network. Needs Location permission for the app.
+    WifiSsid(String),
+    /// The default gateway has this hardware address; works without Location permission.
+    GatewayMac(String),
+    /// The network's DNS search domain.
+    DnsDomain(String),
+}
+
+/// A named set of rules that applies only while it is active.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    /// Identifier.
+    pub id: ProfileId,
+    /// Name.
+    pub name: String,
+    /// Automatic triggers; first match wins.
+    pub triggers: Vec<NetworkTrigger>,
+}
+
+/// What happens to connections no rule matches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FilterMode {
+    /// Ask the user.
+    Alert,
+    /// Allow and queue for review.
+    SilentAllow,
+    /// Deny and queue for review.
+    SilentDeny,
+}
+
+/// A DNS-over-encryption protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DnsProtocol {
+    /// DNS over HTTPS.
+    Https,
+    /// DNS over TLS.
+    Tls,
+    /// DNS over QUIC.
+    Quic,
+}
+
+/// An upstream encrypted resolver.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resolver {
+    /// Display name.
+    pub name: String,
+    /// Protocol.
+    pub protocol: DnsProtocol,
+    /// Server addresses to connect to (no bootstrap lookup needed).
+    pub addresses: Vec<std::net::IpAddr>,
+    /// TLS server name.
+    pub server_name: String,
+    /// Port.
+    pub port: u16,
+    /// URL path for DNS over HTTPS.
+    pub path: String,
+}
+
+impl Resolver {
+    /// Built-in presets.
+    pub fn presets() -> Vec<Resolver> {
+        let ips = |v: &[&str]| v.iter().filter_map(|s| s.parse().ok()).collect::<Vec<_>>();
+        let quad9 = ips(&["9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9"]);
+        let cloudflare = ips(&[
+            "1.1.1.1",
+            "1.0.0.1",
+            "2606:4700:4700::1111",
+            "2606:4700:4700::1001",
+        ]);
+        let mullvad = ips(&["194.242.2.2", "2a07:e340::2"]);
+        vec![
+            Resolver {
+                name: "Quad9 (DoH)".into(),
+                protocol: DnsProtocol::Https,
+                addresses: quad9.clone(),
+                server_name: "dns.quad9.net".into(),
+                port: 443,
+                path: "/dns-query".into(),
+            },
+            Resolver {
+                name: "Quad9 (DoT)".into(),
+                protocol: DnsProtocol::Tls,
+                addresses: quad9.clone(),
+                server_name: "dns.quad9.net".into(),
+                port: 853,
+                path: String::new(),
+            },
+            Resolver {
+                name: "Quad9 (DoQ)".into(),
+                protocol: DnsProtocol::Quic,
+                addresses: quad9,
+                server_name: "dns.quad9.net".into(),
+                port: 853,
+                path: String::new(),
+            },
+            Resolver {
+                name: "Cloudflare (DoH)".into(),
+                protocol: DnsProtocol::Https,
+                addresses: cloudflare.clone(),
+                server_name: "cloudflare-dns.com".into(),
+                port: 443,
+                path: "/dns-query".into(),
+            },
+            Resolver {
+                name: "Cloudflare (DoT)".into(),
+                protocol: DnsProtocol::Tls,
+                addresses: cloudflare,
+                server_name: "cloudflare-dns.com".into(),
+                port: 853,
+                path: String::new(),
+            },
+            Resolver {
+                name: "Mullvad (DoH)".into(),
+                protocol: DnsProtocol::Https,
+                addresses: mullvad,
+                server_name: "dns.mullvad.net".into(),
+                port: 443,
+                path: "/dns-query".into(),
+            },
+        ]
+    }
+}
+
+/// Encrypted DNS settings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DnsSettings {
+    /// Off by default (ADR 008).
+    pub enabled: bool,
+    /// Primary resolver.
+    pub primary: Resolver,
+    /// Used when the primary fails.
+    pub fallback: Option<Resolver>,
+    /// Use the network's own resolver when both fail (captive portals).
+    pub use_system_when_unavailable: bool,
+}
+
+/// Daemon settings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    /// Unmatched connections.
+    pub mode: FilterMode,
+    /// When Hush itself fails: allow (true) or deny unmatched connections.
+    pub fail_open: bool,
+    /// Active profile; `None` means rules without a profile only.
+    pub profile: Option<ProfileId>,
+    /// Switch profiles from network triggers.
+    pub auto_switch_profiles: bool,
+    /// Days of connection and DNS log to keep.
+    pub log_retention_days: u32,
+    /// Months of traffic statistics to keep (at most 12).
+    pub traffic_retention_months: u32,
+    /// Play rule sounds.
+    pub sounds: bool,
+    /// Tone for denied connections, if any.
+    pub deny_tone: Option<Tone>,
+    /// Encrypted DNS.
+    pub dns: DnsSettings,
+    /// Approve new allow rules from subscriptions before they apply.
+    pub approve_subscription_allows: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let primary = Resolver::presets().into_iter().next().unwrap_or(Resolver {
+            name: "Quad9 (DoH)".into(),
+            protocol: DnsProtocol::Https,
+            addresses: Vec::new(),
+            server_name: "dns.quad9.net".into(),
+            port: 443,
+            path: "/dns-query".into(),
+        });
+        Settings {
+            mode: FilterMode::Alert,
+            fail_open: true,
+            profile: None,
+            auto_switch_profiles: true,
+            log_retention_days: 30,
+            traffic_retention_months: 12,
+            sounds: true,
+            deny_tone: None,
+            dns: DnsSettings {
+                enabled: false,
+                primary,
+                fallback: None,
+                use_system_when_unavailable: true,
+            },
+            approve_subscription_allows: true,
+        }
+    }
+}

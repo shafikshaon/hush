@@ -2,33 +2,37 @@
 
 use std::net::IpAddr;
 
+use serde::{Deserialize, Serialize};
+
 use crate::net::IpNet;
 
 /// Stable identifier of a rule.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct RuleId(pub u64);
 
 /// Identifier of an application group.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct GroupId(pub u32);
 
 /// Identifier of a rule group (a set of rules toggled together).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct RuleGroupId(pub u32);
 
 /// Identifier of a profile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ProfileId(pub u32);
 
 /// Identifier of a blocklist.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+)]
 pub struct ListId(pub u32);
 
 /// Seconds since the Unix epoch.
 pub type UnixTime = u64;
 
 /// What to do with a connection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Action {
     /// Let it through.
     Allow,
@@ -39,7 +43,7 @@ pub enum Action {
 }
 
 /// Who opened the connection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Direction {
     /// This machine connected out.
     Outgoing,
@@ -48,7 +52,7 @@ pub enum Direction {
 }
 
 /// Which directions a rule covers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DirectionMatch {
     /// Outgoing only.
     Outgoing,
@@ -71,7 +75,7 @@ impl DirectionMatch {
 }
 
 /// Rule priority. High-priority rules beat every regular rule.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Priority {
     /// Default.
     Regular,
@@ -80,7 +84,7 @@ pub enum Priority {
 }
 
 /// Inclusive port range. `0..=65535` means any port.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PortRange {
     /// First port.
     pub first: u16,
@@ -127,7 +131,7 @@ pub mod protocol {
 }
 
 /// A code-signing identity on macOS.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CodeId {
     /// Developer team ID; `None` for Apple platform binaries.
     pub team: Option<Box<str>>,
@@ -136,7 +140,7 @@ pub struct CodeId {
 }
 
 /// How a rule names one program.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ProcessKey {
     /// By code signature; survives moves, renames and updates.
     Code(CodeId),
@@ -145,7 +149,7 @@ pub enum ProcessKey {
 }
 
 /// A running program, as identified by the platform layer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessIdentity {
     /// Executable path.
     pub path: Box<str>,
@@ -168,7 +172,7 @@ impl ProcessIdentity {
 }
 
 /// Who belongs to an application group.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GroupMembers {
     /// Every process the platform marks as a system process.
     System,
@@ -179,7 +183,7 @@ pub enum GroupMembers {
 }
 
 /// A named set of programs that rules can target.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppGroup {
     /// Identifier.
     pub id: GroupId,
@@ -199,7 +203,7 @@ impl AppGroup {
 }
 
 /// Which programs a rule applies to.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ProcessMatcher {
     /// Every program.
     Any,
@@ -210,7 +214,7 @@ pub enum ProcessMatcher {
 }
 
 /// Which process owners a rule applies to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum OwnerMatch {
     /// Any owner.
     Any,
@@ -221,7 +225,7 @@ pub enum OwnerMatch {
 }
 
 /// Which remote end a rule applies to. Listed from least to most specific.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RemoteMatcher {
     /// Anything.
     Any,
@@ -261,7 +265,7 @@ impl RemoteMatcher {
 }
 
 /// A user rule.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     /// Identifier; also the final tie-breaker (lower wins).
     pub id: RuleId,
@@ -317,7 +321,7 @@ impl Rule {
 }
 
 /// A rule group's switch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuleGroup {
     /// Identifier.
     pub id: RuleGroupId,
@@ -326,7 +330,7 @@ pub struct RuleGroup {
 }
 
 /// Parsed blocklist contents. Every entry denies outgoing connections from any program.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Blocklist {
     /// Identifier.
     pub id: ListId,
@@ -341,7 +345,7 @@ pub struct Blocklist {
 }
 
 /// Everything the engine is built from.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RuleSet {
     /// User rules.
     pub rules: Vec<Rule>,
@@ -377,7 +381,7 @@ pub struct Connection<'a> {
 }
 
 /// What decided a connection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Matched {
     /// A user rule.
     Rule(RuleId),
@@ -386,7 +390,7 @@ pub enum Matched {
 }
 
 /// The engine's answer for a connection that some rule matched.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
     /// What to do.
     pub action: Action,

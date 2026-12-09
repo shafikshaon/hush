@@ -8,7 +8,9 @@ use std::cmp::Reverse;
 use crate::model::{Action, DirectionMatch, OwnerMatch, PortRange, Priority, ProcessMatcher};
 
 /// The precedence key of one rule matching one connection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct Specificity {
     /// 1. High priority beats regular.
     pub priority: u8,

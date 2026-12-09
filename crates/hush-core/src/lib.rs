@@ -10,8 +10,11 @@ pub mod name;
 pub mod net;
 pub mod precedence;
 pub mod product;
+pub mod records;
 pub mod reference;
+pub mod tidy;
 
 pub use engine::{BuildReport, Engine};
 pub use model::*;
 pub use precedence::Specificity;
+pub use records::*;

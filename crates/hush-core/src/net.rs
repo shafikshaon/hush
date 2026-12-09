@@ -87,6 +87,14 @@ impl IpNet {
         }
     }
 
+    /// The network address.
+    pub fn network(&self) -> IpAddr {
+        match *self {
+            IpNet::V4 { addr, .. } => IpAddr::V4(addr.into()),
+            IpNet::V6 { addr, .. } => IpAddr::V6(addr.into()),
+        }
+    }
+
     /// True for `0.0.0.0/0` and `::/0`, which mean "any address".
     pub fn is_any(&self) -> bool {
         self.prefix_len() == 0
@@ -153,7 +161,7 @@ pub fn canonical(ip: IpAddr) -> IpAddr {
 }
 
 /// Facts about the machine's current network that some remote kinds depend on.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NetworkContext {
     /// Resolvers currently configured on the system.
     pub dns_servers: Vec<IpAddr>,
@@ -209,6 +217,19 @@ impl NetworkContext {
             || self.local_networks.iter().any(|n| n.contains(ip))
             || Self::is_bonjour(ip)
             || self.is_broadcast(ip)
+    }
+}
+
+impl serde::Serialize for IpNet {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for IpNet {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        s.parse().map_err(serde::de::Error::custom)
     }
 }
 
