@@ -1,6 +1,6 @@
 # Hush
 
-A per-application network monitor and firewall, written in Rust. macOS first, Linux next.
+A per-application network monitor and firewall for macOS, written in Rust, for personal use.
 
 **Status: stage 1. Design and scaffold only; nothing filters traffic yet.**
 
@@ -22,4 +22,4 @@ cargo deny check
 - [Decisions](docs/DECISIONS.md)
 - [Feature parity](docs/PARITY.md)
 
-Proprietary, except `crates/hush-ebpf` (GPL-2.0-only).
+Private project. `crates/hush-ebpf` is a GPL-2.0-only placeholder from the original Linux plan.

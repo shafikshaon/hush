@@ -1,21 +1,27 @@
 # Open questions
 
-## Needs the owner
+## Answered by the owner (2026-12-09)
 
-| ID | Question | Recommendation | Blocks |
-|---|---|---|---|
-| Q1 | Is there a paid Apple Developer Program membership? This Mac has no signing identity, and the filter needs the Network Extension entitlement. | Enrol now; stages 2–3 don't need it | Stage 4 |
-| Q2 | Which domain should the bundle ID use? Placeholder: `invalid.example.hush`. It is hard to change after release. | Pick one you own | Stage 4 |
-| Q3 | Is macOS 15 acceptable as the minimum? | Yes; avoids deprecated endpoint APIs | Stage 4 |
-| Q4 | Add Unicode-3.0 to the license allowlist? 18 ICU crates in the planned dependencies use it. | Yes; permissive | Stage 3 |
-| Q5 | The brief bans copyleft userspace dependencies, but Dioxus on Linux needs LGPL GTK/WebKitGTK. | Allow dynamically linked LGPL system libraries on Linux | Stage 10 |
-| Q6 | Use a DNS proxy instead of Apple's DNS settings? Needed for DoQ, metrics and the log, but our bugs could break name resolution. | Yes, off by default | Stage 5 |
-| Q7 | Fail-open by default? | Yes | Stage 4 |
-| Q8 | Legal: is shipping the GPL eBPF object as a separate file enough? Is "Hush" free to use as a trademark? | Ask a lawyer | Release |
+| ID | Question | Answer |
+|---|---|---|
+| Q1 | Paid Apple Developer Program membership? | Yes |
+| Q2 | Bundle ID domain? | shafik.xyz, so `xyz.shafik.hush` |
+| Q3 | macOS 15 minimum? | Yes |
+| Q4 | Allow Unicode-3.0? | Yes |
+| Q5 | LGPL GTK/WebKitGTK on Linux? | Moot: Linux is out of scope |
+| Q6 | DNS proxy provider, off by default? | Yes |
+| Q7 | Fail-open by default? | Yes |
+| Q8 | Legal review of GPL eBPF and trademark? | Moot: personal use only, no distribution |
+
+## Still open
+
+| ID | Question | Blocks |
+|---|---|---|
+| Q9 | For personal use, is Apple Development signing (no notarization) enough to activate the extension on the owner's Mac? **[A]** Verify in spike S1. | Stage 4 |
 
 ## Needs an experiment
 
-S1–S8 in `DESIGN.md` section 12. The riskiest are S2 (extension to daemon communication), S4 (pause behaviour and extension crashes) and S5 (filter and DNS proxy in one extension).
+S1–S6 and S8 in `DESIGN.md` section 12. The riskiest are S2 (extension to daemon communication), S4 (pause behaviour and extension crashes) and S5 (filter and DNS proxy in one extension).
 
 ## Source limits
 

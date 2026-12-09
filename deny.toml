@@ -8,6 +8,8 @@ allow = [
     "ISC",
     "Zlib",
     "MPL-2.0",
+    # ADR 013
+    "Unicode-3.0",
 ]
 # Our own unpublished crates are proprietary.
 private = { ignore = true }

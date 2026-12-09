@@ -1,6 +1,6 @@
 # Hush design
 
-Status: draft for review, 2026-12-08. macOS ships first; Linux follows.
+Status: approved by the owner, 2026-12-09. **Scope: macOS only, personal use** (ADR 011, 012). Linux sections are kept as a record, not as plans.
 
 Every platform statement is tagged:
 
@@ -88,7 +88,7 @@ TCP flows can be paused indefinitely. UDP flows are dropped after 10 seconds **[
 - No UI connected: use the Silent Mode policy and queue the connection for review.
 - Built-in, visible rules allow DHCP, the system resolver and Hush itself, so an unanswered alert cannot take the machine offline.
 
-## 5. Linux interception (deferred until macOS is done)
+## 5. Linux interception (out of scope, ADR 011)
 
 cgroup `connect4/6` and `sendmsg4/6` return the verdict; a deny reaches the app as `EPERM` ([cgroup.c](https://github.com/torvalds/linux/blob/v6.12/kernel/bpf/cgroup.c)). These program types cannot sleep: `can_be_sleepable` lists only tracing, LSM, uprobe and struct_ops types ([verifier.c](https://github.com/torvalds/linux/blob/v6.12/kernel/bpf/verifier.c)) **[F]**.
 
@@ -252,7 +252,7 @@ macOS: `CWWiFiClient` reports SSID changes **[F]** ([event](https://developer.ap
 
 ## 12. Spikes
 
-macOS spikes run at the start of stage 4 and need a signing identity.
+Spikes run at the start of stage 4 and need a signing identity.
 
 | ID | Proves |
 |---|---|
@@ -262,7 +262,6 @@ macOS spikes run at the start of stage 4 and need a signing identity.
 | S4 | Pause behaviour with real apps, `updateFlow` after allow, reports after allow, behaviour when the extension crashes |
 | S5 | Filter and DNS proxy share one extension; original app visible for system-resolver lookups |
 | S6 | DNS proxy with VPN split DNS |
-| S7 | Linux: marking sockets for NFQUEUE; attributing incoming connections |
 | S8 | Tray panel position, alerts over full-screen apps, SSID from the app |
 
 ## 13. Threat model
@@ -286,10 +285,10 @@ macOS spikes run at the start of stage 4 and need a signing identity.
 Auditing 591 downloaded candidate crates (Dioxus, hickory, rusqlite, rodio, zbus, maxminddb and dependencies):
 
 - No crate is copyleft-only beyond MPL-2.0, which is allowed.
-- 18 crates, all ICU/Unicode, use **Unicode-3.0**, which the brief's allowlist omits **[Q4]**. A few others combine allowed licenses with Unicode-3.0 or NCSA.
-- On Linux, Dioxus desktop links the system's GTK and WebKitGTK, and the tray uses libappindicator. These are LGPL C libraries that `cargo-deny` cannot see. The brief bans copyleft userspace dependencies **[Q5]**. macOS uses the system WebKit and is unaffected.
+- 18 crates, all ICU/Unicode, use **Unicode-3.0**, which the brief's allowlist omits . A few others combine allowed licenses with Unicode-3.0 or NCSA.
+- Unicode-3.0 is now allowed (ADR 013). The Linux GTK/WebKitGTK LGPL question is moot (ADR 011).
 
-## 15. Build order (macOS first)
+## 15. Build order
 
 | Stage | Work |
 |---|---|
@@ -297,18 +296,14 @@ Auditing 591 downloaded candidate crates (Dioxus, hickory, rusqlite, rodio, zbus
 | 2 | Rule engine, property tests, benchmarks |
 | 3 | Store, IPC, daemon, CLI, plus a simulated flow source so the UI can be built without the extension |
 | 4 | macOS interception: spikes, observe, attribute, block, count |
-| 5 | DNS (macOS) and blocklists |
-| 6 | Dioxus UI on macOS |
+| 5 | DNS proxy and blocklists |
+| 6 | Dioxus UI |
 | 7 | Profiles, subscriptions, `.lsrules`, tidy-up, sounds |
-| 8 | macOS licensing, packaging, notarization, docs, parity audit |
-| 9 | Linux interception with VM tests |
-| 10 | Linux DNS, UI, NetworkManager, `.deb`/`.rpm`, final audit |
+| 8 | Signing and install on the owner's Mac, backup and restore, docs, parity audit |
 
-CI compiles the shared crates on Linux from day one so macOS assumptions do not creep in.
+## 16. Product features
 
-## 16. Product features without platform risk
-
-- **Licensing:** an Ed25519-signed key checked offline, a 30-day trial, then demo mode: monitoring continues, and filtering runs for 3 hours per start. No DRM.
+- **Licensing, trial, demo mode, auto-update:** dropped; personal use only (ADR 012).
+- **Signing:** Apple Development signing with a provisioning profile that grants the Network Extension entitlement. Whether that is enough without notarization is spike S1 / Q9.
 - **Backup:** one versioned JSON file with rules, groups, profiles and settings; no history.
-- **Updates (design only):** a signed manifest over HTTPS; the app verifies and swaps the bundle, then reactivates the extension.
 - **Observability:** `tracing` logs and a metrics request over IPC.
