@@ -1,5 +1,17 @@
 //! Domain model and rule engine. No OS code, no I/O.
 //!
-//! Stage 1 holds only product identity; the rule engine arrives in stage 2.
+//! The flow is: build an [`Engine`] from a [`RuleSet`], then ask it for a
+//! [`Decision`] per [`Connection`]. Precedence is documented in
+//! `docs/DESIGN.md` section 8 and implemented in [`precedence`].
 
+pub mod engine;
+pub mod model;
+pub mod name;
+pub mod net;
+pub mod precedence;
 pub mod product;
+pub mod reference;
+
+pub use engine::{BuildReport, Engine};
+pub use model::*;
+pub use precedence::Specificity;

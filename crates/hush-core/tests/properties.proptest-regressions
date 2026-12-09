@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 6c1ae70e422e69c1f1f0596249c177ad4975cce534b0858fdd8ef665316615cb # shrinks to set = RuleSet { rules: [Rule { id: RuleId(1), enabled: true, group: None, profile: None, process: Any, via: None, owner: Any, direction: Both, remote: Addresses([V4 { addr: 0, len: 0 }]), ports: PortRange { first: 0, last: 65535 }, protocol: None, action: Allow, priority: Regular, expires_at: Some(150) }], rule_groups: [RuleGroup { id: RuleGroupId(0), enabled: true }, RuleGroup { id: RuleGroupId(1), enabled: false }], app_groups: [AppGroup { id: GroupId(0), members: System }, AppGroup { id: GroupId(1), members: Keys([Path("/usr/bin/a"), Code(CodeId { team: Some("T1"), signing_id: "com.b" })]) }, AppGroup { id: GroupId(2), members: PathPrefix("/Applications/") }], blocklists: [], network: NetworkContext { dns_servers: [9.9.9.9], local_networks: [V4 { addr: 3232235776, len: 24 }] }, profile: Some(ProfileId(1)) }, conns = [Conn { app: 0, helper: None, direction: Outgoing, protocol: 6, ip: "fe80::1", port: 443, host: None }]

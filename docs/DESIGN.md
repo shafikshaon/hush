@@ -165,7 +165,7 @@ Compare matching rules step by step; the first difference wins.
 10. Deny > allow > ask.
 11. Lower rule ID, only to make results repeatable.
 
-`0.0.0.0/0` and `::/0` count as "any". Disabled, expired and other-profile rules are excluded before comparison.
+`0.0.0.0/0` and `::/0` rank as "any" but cover only their own address family. Disabled, expired and other-profile rules are excluded before comparison.
 
 | Connection | Rules | Result |
 |---|---|---|
@@ -178,7 +178,22 @@ Compare matching rules step by step; the first difference wins.
 
 This follows the reference product's [published order](https://help.obdev.at/littlesnitch6/concepts-rules) so imported rules behave as expected, with two deliberate differences. It ranks shorter lists above longer ones; we compare only the element that matched, so merging rules never changes a verdict. It says domains with fewer labels win; we prefer the deeper domain. Import warns when either could change a result.
 
-**Matching:** exact-host hash map, reversed-label domain trie, CIDR trie, then port and protocol buckets. Lookups allocate nothing. Benchmarks at 10k and 100k rules and 1M blocklist entries land here in stage 2. **No performance numbers exist yet.**
+**Matching** (`crates/hush-core/src/engine.rs`): one hash index keyed by (remote slot, process selector). A remote slot is an exact host, one domain suffix, one CIDR prefix, one special kind, or "any". A decision walks the slots that apply, from most to least specific, and stops at the first slot with a match. That is safe because remote kind and precision come right after priority in the order. High-priority rules have their own index, searched first. Blocklists use separate hash maps with a 64-bit list mask per entry, so at most 64 lists can be enabled.
+
+**Verification:**
+
+- A naive linear-scan implementation (`reference.rs`) is the oracle. Property tests check the engine against it on random rule sets, and check that rule order and splitting multi-remote rules never change the outcome. Runs: 2,000 cases per property in CI, and once with 50,000. The oracle found one real bug: `0.0.0.0/0` was matching IPv6.
+- A counting global allocator proves `decide` makes zero heap allocations (`tests/no_alloc.rs`).
+
+**Benchmarks** (`cargo bench -p hush-core`). Measured 2026-12-09 on an Apple M1 with 16 GB, release build, criterion with 100 samples. Each iteration decides a batch of 1,000 outgoing IPv4 connections from 500 apps. Rules are 70% domain, 20% host and 10% CIDR (/16–/32), mostly per app.
+
+| Rules | Blocklist entries | Time per 1,000 decisions | Per decision |
+|---|---|---|---|
+| 10,000 | 0 | 733.8 µs | 0.73 µs |
+| 100,000 | 0 | 1,031 µs | 1.03 µs |
+| 10,000 | 1,000,000 domains | 734.1 µs | 0.73 µs |
+
+Most of the time goes to probing the 17 distinct CIDR prefix lengths for each address. Memory use and build time for large lists were not measured.
 
 ## 9. Decision 5: process identity
 

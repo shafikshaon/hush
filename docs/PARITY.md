@@ -41,12 +41,12 @@ Scope is macOS only and personal use (ADR 011, 012), so the Linux column is `n/a
 
 | ID | Feature | macOS | Linux | Test |
 |---|---|---|---|---|
-| 3.3.1 | Match process/group and direction | todo | n/a: out of scope | — |
-| 3.3.2 | Match host, domain, IP/CIDR | todo | n/a: out of scope | — |
-| 3.3.3 | Match port, port range, protocol | todo | n/a: out of scope | — |
-| 3.3.4 | Via pairs, owner and ask action (interop) | todo | n/a: out of scope | — |
-| 3.3.5 | Documented, tested precedence | todo | n/a: out of scope | — |
-| 3.3.6 | Bidirectional rules | todo | n/a: out of scope | — |
+| 3.3.1 | Match process/group and direction | in-progress: engine done, not yet wired to interception | n/a: out of scope | `crates/hush-core/tests/precedence.rs`, `tests/properties.rs` |
+| 3.3.2 | Match host, domain, IP/CIDR | in-progress: engine done, not yet wired to interception | n/a: out of scope | `crates/hush-core/tests/precedence.rs`, `tests/properties.rs` |
+| 3.3.3 | Match port, port range, protocol | in-progress: engine done, not yet wired to interception | n/a: out of scope | `crates/hush-core/tests/precedence.rs`, `tests/properties.rs` |
+| 3.3.4 | Via pairs, owner and ask action (interop) | in-progress: engine done, not yet wired to interception | n/a: out of scope | `crates/hush-core/tests/precedence.rs`, `tests/properties.rs` |
+| 3.3.5 | Documented, tested precedence | in-progress: engine done, not yet wired to interception | n/a: out of scope | `crates/hush-core/tests/precedence.rs`, `tests/properties.rs` |
+| 3.3.6 | Bidirectional rules | in-progress: engine done, not yet wired to interception | n/a: out of scope | `crates/hush-core/tests/precedence.rs`, `tests/properties.rs` |
 | 3.3.7 | Local rule groups with one-click toggle | todo | n/a: out of scope | — |
 | 3.3.8 | Remote rule-group subscriptions | todo | n/a: out of scope | — |
 | 3.3.9 | .lsrules import | todo | n/a: out of scope | — |
