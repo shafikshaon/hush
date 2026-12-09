@@ -1,0 +1,122 @@
+name: Hush
+options:
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    DEVELOPMENT_TEAM: 773VX9J2VD
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ARCHS: "arm64 x86_64"
+    ONLY_ACTIVE_ARCH: NO
+    RUST_LIB_DIR: $(PROJECT_DIR)/../target/universal/release
+    DEAD_CODE_STRIPPING: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    CLANG_ENABLE_MODULES: YES
+  configs:
+    Debug:
+      # Development-signed builds use the plain Network Extension entitlement values.
+      NE_SUFFIX: ""
+    Release:
+      # Developer ID builds need the "-systemextension" variants.
+      NE_SUFFIX: "-systemextension"
+aggregateTargets:
+  Rust:
+    buildScripts:
+      - name: Build Rust libraries
+        script: '"$PROJECT_DIR/build-rust.sh"'
+        basedOnDependencyAnalysis: false
+targets:
+  HushExtension:
+    type: system-extension
+    platform: macOS
+    sources: [Extension]
+    dependencies:
+      - target: Rust
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.shafik.hush.extension
+        PRODUCT_NAME: xyz.shafik.hush.extension
+        INFOPLIST_FILE: Extension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Extension/Extension.entitlements
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: Extension/Bridging-Header.h
+        HEADER_SEARCH_PATHS: $(PROJECT_DIR)/../crates/hush-extension/include
+        LIBRARY_SEARCH_PATHS: $(RUST_LIB_DIR)
+        OTHER_LDFLAGS: -lhush_extension -lbsm -liconv -framework Security -framework CoreFoundation
+  hushd:
+    type: tool
+    platform: macOS
+    sources: [Daemon]
+    dependencies:
+      - target: Rust
+    settings:
+      base:
+        PRODUCT_NAME: hushd
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.shafik.hush.daemon
+        LIBRARY_SEARCH_PATHS: $(RUST_LIB_DIR)
+        OTHER_LDFLAGS: -lhush_daemon -lbsm -liconv -framework Security -framework CoreFoundation
+        SKIP_INSTALL: YES
+  hush-cli:
+    type: tool
+    platform: macOS
+    sources: [CLI]
+    dependencies:
+      - target: Rust
+    settings:
+      base:
+        PRODUCT_NAME: hush
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.shafik.hush.cli
+        LIBRARY_SEARCH_PATHS: $(RUST_LIB_DIR)
+        OTHER_LDFLAGS: -lhush_cli -liconv
+        SKIP_INSTALL: YES
+  Hush:
+    type: application
+    platform: macOS
+    sources:
+      - App/main.c
+      - path: App/LaunchDaemons/xyz.shafik.hush.daemon.plist
+        buildPhase:
+          copyFiles:
+            destination: wrapper
+            subpath: Contents/Library/LaunchDaemons
+    dependencies:
+      - target: Rust
+      - target: HushExtension
+        embed: true
+        copy:
+          destination: plugins
+          subpath: ../Library/SystemExtensions
+      - target: hushd
+        embed: true
+        copy:
+          destination: executables
+      - target: hush-cli
+        embed: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.shafik.hush
+        PRODUCT_NAME: Hush
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/Hush.entitlements
+        LIBRARY_SEARCH_PATHS: $(RUST_LIB_DIR)
+        OTHER_LDFLAGS: >-
+          -lhush_ui -liconv -lobjc
+          -framework AppKit -framework WebKit -framework CoreGraphics -framework QuartzCore -framework CoreVideo
+          -framework Carbon -framework ApplicationServices -framework Security -framework CoreFoundation
+          -framework Foundation -framework SystemExtensions -framework ServiceManagement -framework NetworkExtension
+schemes:
+  Hush:
+    build:
+      targets:
+        Hush: all
+    run:
+      config: Debug
+    archive:
+      config: Release

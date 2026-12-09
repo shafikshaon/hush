@@ -1,0 +1,812 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXAggregateTarget section */
+		B41D7FC80AF4AD48EBCB2647 /* Rust */ = {
+			isa = PBXAggregateTarget;
+			buildConfigurationList = C25072869A805A8DE8700BD3 /* Build configuration list for PBXAggregateTarget "Rust" */;
+			buildPhases = (
+				009E11C62593DE97D39D922B /* Build Rust libraries */,
+			);
+			dependencies = (
+			);
+			name = Rust;
+			packageProductDependencies = (
+			);
+			productName = Rust;
+		};
+/* End PBXAggregateTarget section */
+
+/* Begin PBXBuildFile section */
+		0766F41F3E1B3DCD2A429F8C /* main.c in Sources */ = {isa = PBXBuildFile; fileRef = 141D2973DEC74DFF9320709A /* main.c */; };
+		09F2AE8366BEAA9DFD5EBD56 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 405236C85A86B23BA1EA7569 /* main.swift */; };
+		212B52608375FFA13E6E28C2 /* HushExtension.systemextension in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 770DC6E5046BD1EB571C03FA /* HushExtension.systemextension */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		49616F7934DBD8A2A8BAB354 /* main.c in Sources */ = {isa = PBXBuildFile; fileRef = D9A38DF8724A2E42460F5A00 /* main.c */; };
+		51323B45AC127E7981DB2D0A /* FilterDataProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7AB6935BFB5E9603E1F3FE /* FilterDataProvider.swift */; };
+		8BB61FBB011D9A204C753EC6 /* hush-cli in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 51528C7819888374FCB40687 /* hush-cli */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A5E29FCAE0CDA511088C6779 /* hushd in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 62B5E20898A7833FD16D939D /* hushd */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		BB6C6EE207B491027F010A43 /* main.c in Sources */ = {isa = PBXBuildFile; fileRef = FBB385B07683A2EF318CCCA2 /* main.c */; };
+		EA41013BE4FD1D2BE776979B /* xyz.shafik.hush.daemon.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = A4AC589DFA98231EA0695611 /* xyz.shafik.hush.daemon.plist */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		07143119910225E609E718A0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0F21E0AB7C84BD6590133952 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B41D7FC80AF4AD48EBCB2647;
+			remoteInfo = Rust;
+		};
+		51B1DD6189E447A1B3E8FBEA /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0F21E0AB7C84BD6590133952 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E0322580A8CE0419171E6813;
+			remoteInfo = "hush-cli";
+		};
+		6E3C8E3BCC4B62829281E337 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0F21E0AB7C84BD6590133952 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B41D7FC80AF4AD48EBCB2647;
+			remoteInfo = Rust;
+		};
+		88DEFE946AD19155F2E7F26A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0F21E0AB7C84BD6590133952 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B41D7FC80AF4AD48EBCB2647;
+			remoteInfo = Rust;
+		};
+		C8819DC29248308433270B67 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0F21E0AB7C84BD6590133952 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 165F6A4273EFB33A121CAA65;
+			remoteInfo = HushExtension;
+		};
+		CE0B87FF4B4A503B58C775B0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0F21E0AB7C84BD6590133952 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B41D7FC80AF4AD48EBCB2647;
+			remoteInfo = Rust;
+		};
+		E458C1C491226FD4F745442C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0F21E0AB7C84BD6590133952 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 2B22A5445CEB8573375B0646;
+			remoteInfo = hushd;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		0F240B761DC3281244C1693B /* CopyFiles */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Library/LaunchDaemons;
+			dstSubfolderSpec = 1;
+			files = (
+				EA41013BE4FD1D2BE776979B /* xyz.shafik.hush.daemon.plist in CopyFiles */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5E6C6E815DA1365091C5C89A /* Embed Dependencies */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
+			files = (
+				8BB61FBB011D9A204C753EC6 /* hush-cli in Embed Dependencies */,
+			);
+			name = "Embed Dependencies";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		92B4EF92CBFB9C9866524A01 /* Embed Dependencies */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 6;
+			files = (
+				A5E29FCAE0CDA511088C6779 /* hushd in Embed Dependencies */,
+			);
+			name = "Embed Dependencies";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E556C102FFDB80BB9DF99EC9 /* Embed Dependencies */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = ../Library/SystemExtensions;
+			dstSubfolderSpec = 13;
+			files = (
+				212B52608375FFA13E6E28C2 /* HushExtension.systemextension in Embed Dependencies */,
+			);
+			name = "Embed Dependencies";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		141D2973DEC74DFF9320709A /* main.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = main.c; sourceTree = "<group>"; };
+		405236C85A86B23BA1EA7569 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		4069A2EEE4401665A904BD82 /* Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Bridging-Header.h"; sourceTree = "<group>"; };
+		51528C7819888374FCB40687 /* hush-cli */ = {isa = PBXFileReference; includeInIndex = 0; path = "hush-cli"; sourceTree = BUILT_PRODUCTS_DIR; };
+		62B5E20898A7833FD16D939D /* hushd */ = {isa = PBXFileReference; includeInIndex = 0; path = hushd; sourceTree = BUILT_PRODUCTS_DIR; };
+		664D0852F7C4BB53CCD3F928 /* Hush.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Hush.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		770DC6E5046BD1EB571C03FA /* HushExtension.systemextension */ = {isa = PBXFileReference; explicitFileType = "wrapper.system-extension"; includeInIndex = 0; path = HushExtension.systemextension; sourceTree = BUILT_PRODUCTS_DIR; };
+		A0B357BC839D7C54792F6EEF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		A4AC589DFA98231EA0695611 /* xyz.shafik.hush.daemon.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = xyz.shafik.hush.daemon.plist; sourceTree = "<group>"; };
+		AE7AB6935BFB5E9603E1F3FE /* FilterDataProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterDataProvider.swift; sourceTree = "<group>"; };
+		CCEC6330A6612A4F028BD038 /* Extension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Extension.entitlements; sourceTree = "<group>"; };
+		D9A38DF8724A2E42460F5A00 /* main.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = main.c; sourceTree = "<group>"; };
+		FBB385B07683A2EF318CCCA2 /* main.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = main.c; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		2141B7C04FC0DDA979BCAC32 = {
+			isa = PBXGroup;
+			children = (
+				FFBF330A6BA344E309430813 /* App */,
+				CC2EB66393DB7714F991A035 /* CLI */,
+				EA47630AECED8B9A99494A31 /* Daemon */,
+				AAC8E8ED2380A7AC5BCD8804 /* Extension */,
+				E3B8C55CC9776F358EDB9706 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		820104A2135CB79E93153EDE /* LaunchDaemons */ = {
+			isa = PBXGroup;
+			children = (
+				A4AC589DFA98231EA0695611 /* xyz.shafik.hush.daemon.plist */,
+			);
+			path = LaunchDaemons;
+			sourceTree = "<group>";
+		};
+		AAC8E8ED2380A7AC5BCD8804 /* Extension */ = {
+			isa = PBXGroup;
+			children = (
+				4069A2EEE4401665A904BD82 /* Bridging-Header.h */,
+				CCEC6330A6612A4F028BD038 /* Extension.entitlements */,
+				AE7AB6935BFB5E9603E1F3FE /* FilterDataProvider.swift */,
+				A0B357BC839D7C54792F6EEF /* Info.plist */,
+				405236C85A86B23BA1EA7569 /* main.swift */,
+			);
+			path = Extension;
+			sourceTree = "<group>";
+		};
+		CC2EB66393DB7714F991A035 /* CLI */ = {
+			isa = PBXGroup;
+			children = (
+				FBB385B07683A2EF318CCCA2 /* main.c */,
+			);
+			path = CLI;
+			sourceTree = "<group>";
+		};
+		E3B8C55CC9776F358EDB9706 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				51528C7819888374FCB40687 /* hush-cli */,
+				664D0852F7C4BB53CCD3F928 /* Hush.app */,
+				62B5E20898A7833FD16D939D /* hushd */,
+				770DC6E5046BD1EB571C03FA /* HushExtension.systemextension */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		EA47630AECED8B9A99494A31 /* Daemon */ = {
+			isa = PBXGroup;
+			children = (
+				141D2973DEC74DFF9320709A /* main.c */,
+			);
+			path = Daemon;
+			sourceTree = "<group>";
+		};
+		FFBF330A6BA344E309430813 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				D9A38DF8724A2E42460F5A00 /* main.c */,
+				820104A2135CB79E93153EDE /* LaunchDaemons */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		165F6A4273EFB33A121CAA65 /* HushExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3B8F02FD4BF851FFC6846DDF /* Build configuration list for PBXNativeTarget "HushExtension" */;
+			buildPhases = (
+				750A6D794AA6ACFA4E418733 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				2276C3C69ECE72E5A38101C9 /* PBXTargetDependency */,
+			);
+			name = HushExtension;
+			packageProductDependencies = (
+			);
+			productName = HushExtension;
+			productReference = 770DC6E5046BD1EB571C03FA /* HushExtension.systemextension */;
+			productType = "com.apple.product-type.system-extension";
+		};
+		2B22A5445CEB8573375B0646 /* hushd */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 95D3F1BD097A0C4371044A12 /* Build configuration list for PBXNativeTarget "hushd" */;
+			buildPhases = (
+				C85FCDAC068565A6768050C5 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				2705BC60C36674DE2256395C /* PBXTargetDependency */,
+			);
+			name = hushd;
+			packageProductDependencies = (
+			);
+			productName = hushd;
+			productReference = 62B5E20898A7833FD16D939D /* hushd */;
+			productType = "com.apple.product-type.tool";
+		};
+		2B3E4653A7BBE0607CCC48A4 /* Hush */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 177968F7A9DE2E587E4673AC /* Build configuration list for PBXNativeTarget "Hush" */;
+			buildPhases = (
+				3B5BE0B8938861B0F0795209 /* Sources */,
+				0F240B761DC3281244C1693B /* CopyFiles */,
+				E556C102FFDB80BB9DF99EC9 /* Embed Dependencies */,
+				92B4EF92CBFB9C9866524A01 /* Embed Dependencies */,
+				5E6C6E815DA1365091C5C89A /* Embed Dependencies */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7C5F1741B94531E6E2EB89AD /* PBXTargetDependency */,
+				48B57CE0E0637062462F5EBE /* PBXTargetDependency */,
+				926D8287B6E4A72BB610965A /* PBXTargetDependency */,
+				9EB6307A06ABAC641F958FBD /* PBXTargetDependency */,
+			);
+			name = Hush;
+			packageProductDependencies = (
+			);
+			productName = Hush;
+			productReference = 664D0852F7C4BB53CCD3F928 /* Hush.app */;
+			productType = "com.apple.product-type.application";
+		};
+		E0322580A8CE0419171E6813 /* hush-cli */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DEE909D71D8BAB0452B943A3 /* Build configuration list for PBXNativeTarget "hush-cli" */;
+			buildPhases = (
+				E7E7395D5B31EC71F35FFDA4 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				23069C19DA3C937DBA6EE2BB /* PBXTargetDependency */,
+			);
+			name = "hush-cli";
+			packageProductDependencies = (
+			);
+			productName = "hush-cli";
+			productReference = 51528C7819888374FCB40687 /* hush-cli */;
+			productType = "com.apple.product-type.tool";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		0F21E0AB7C84BD6590133952 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					165F6A4273EFB33A121CAA65 = {
+						DevelopmentTeam = 773VX9J2VD;
+						ProvisioningStyle = Automatic;
+					};
+					2B22A5445CEB8573375B0646 = {
+						DevelopmentTeam = 773VX9J2VD;
+						ProvisioningStyle = Automatic;
+					};
+					2B3E4653A7BBE0607CCC48A4 = {
+						DevelopmentTeam = 773VX9J2VD;
+						ProvisioningStyle = Automatic;
+					};
+					B41D7FC80AF4AD48EBCB2647 = {
+						DevelopmentTeam = 773VX9J2VD;
+						ProvisioningStyle = Automatic;
+					};
+					E0322580A8CE0419171E6813 = {
+						DevelopmentTeam = 773VX9J2VD;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 5E562B37A696A22839D3BF87 /* Build configuration list for PBXProject "Hush" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 2141B7C04FC0DDA979BCAC32;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = E3B8C55CC9776F358EDB9706 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				165F6A4273EFB33A121CAA65 /* HushExtension */,
+				2B22A5445CEB8573375B0646 /* hushd */,
+				E0322580A8CE0419171E6813 /* hush-cli */,
+				2B3E4653A7BBE0607CCC48A4 /* Hush */,
+				B41D7FC80AF4AD48EBCB2647 /* Rust */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		009E11C62593DE97D39D922B /* Build Rust libraries */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build Rust libraries";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$PROJECT_DIR/build-rust.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		3B5BE0B8938861B0F0795209 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				49616F7934DBD8A2A8BAB354 /* main.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		750A6D794AA6ACFA4E418733 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				51323B45AC127E7981DB2D0A /* FilterDataProvider.swift in Sources */,
+				09F2AE8366BEAA9DFD5EBD56 /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C85FCDAC068565A6768050C5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0766F41F3E1B3DCD2A429F8C /* main.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E7E7395D5B31EC71F35FFDA4 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BB6C6EE207B491027F010A43 /* main.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		2276C3C69ECE72E5A38101C9 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B41D7FC80AF4AD48EBCB2647 /* Rust */;
+			targetProxy = 6E3C8E3BCC4B62829281E337 /* PBXContainerItemProxy */;
+		};
+		23069C19DA3C937DBA6EE2BB /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B41D7FC80AF4AD48EBCB2647 /* Rust */;
+			targetProxy = CE0B87FF4B4A503B58C775B0 /* PBXContainerItemProxy */;
+		};
+		2705BC60C36674DE2256395C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B41D7FC80AF4AD48EBCB2647 /* Rust */;
+			targetProxy = 88DEFE946AD19155F2E7F26A /* PBXContainerItemProxy */;
+		};
+		48B57CE0E0637062462F5EBE /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 165F6A4273EFB33A121CAA65 /* HushExtension */;
+			targetProxy = C8819DC29248308433270B67 /* PBXContainerItemProxy */;
+		};
+		7C5F1741B94531E6E2EB89AD /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B41D7FC80AF4AD48EBCB2647 /* Rust */;
+			targetProxy = 07143119910225E609E718A0 /* PBXContainerItemProxy */;
+		};
+		926D8287B6E4A72BB610965A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 2B22A5445CEB8573375B0646 /* hushd */;
+			targetProxy = E458C1C491226FD4F745442C /* PBXContainerItemProxy */;
+		};
+		9EB6307A06ABAC641F958FBD /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E0322580A8CE0419171E6813 /* hush-cli */;
+			targetProxy = 51B1DD6189E447A1B3E8FBEA /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		08675D89CB926F72F815CF10 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(RUST_LIB_DIR)";
+				OTHER_LDFLAGS = "-lhush_cli -liconv";
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.shafik.hush.cli;
+				PRODUCT_NAME = hush;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		0A8D4D0F2032A9B637FE6B21 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/Hush.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(RUST_LIB_DIR)";
+				OTHER_LDFLAGS = "-lhush_ui -liconv -lobjc -framework AppKit -framework WebKit -framework CoreGraphics -framework QuartzCore -framework CoreVideo -framework Carbon -framework ApplicationServices -framework Security -framework CoreFoundation -framework Foundation -framework SystemExtensions -framework ServiceManagement -framework NetworkExtension";
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.shafik.hush;
+				PRODUCT_NAME = Hush;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		1FAC0BCB90171D57937F6700 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = "arm64 x86_64";
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = 773VX9J2VD;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				NE_SUFFIX = "-systemextension";
+				ONLY_ACTIVE_ARCH = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				RUST_LIB_DIR = "$(PROJECT_DIR)/../target/universal/release";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		33823603FEB2F675FB96B9B0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		484B544FE2401599CBAD4F2E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(RUST_LIB_DIR)";
+				OTHER_LDFLAGS = "-lhush_daemon -lbsm -liconv -framework Security -framework CoreFoundation";
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.shafik.hush.daemon;
+				PRODUCT_NAME = hushd;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		5A7331402C57388FC0819F74 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = "arm64 x86_64";
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = 773VX9J2VD;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				NE_SUFFIX = "";
+				ONLY_ACTIVE_ARCH = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				RUST_LIB_DIR = "$(PROJECT_DIR)/../target/universal/release";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		6DBB96D1DC366948035ECD48 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/Hush.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(RUST_LIB_DIR)";
+				OTHER_LDFLAGS = "-lhush_ui -liconv -lobjc -framework AppKit -framework WebKit -framework CoreGraphics -framework QuartzCore -framework CoreVideo -framework Carbon -framework ApplicationServices -framework Security -framework CoreFoundation -framework Foundation -framework SystemExtensions -framework ServiceManagement -framework NetworkExtension";
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.shafik.hush;
+				PRODUCT_NAME = Hush;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		8CB57E31C68FA45BCC20E7D8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Extension/Extension.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/../crates/hush-extension/include";
+				INFOPLIST_FILE = Extension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(RUST_LIB_DIR)";
+				OTHER_LDFLAGS = "-lhush_extension -lbsm -liconv -framework Security -framework CoreFoundation";
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.shafik.hush.extension;
+				PRODUCT_NAME = xyz.shafik.hush.extension;
+				SDKROOT = macosx;
+				SWIFT_OBJC_BRIDGING_HEADER = "Extension/Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A5C83E5A7373CD3A3FE9F0F5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(RUST_LIB_DIR)";
+				OTHER_LDFLAGS = "-lhush_cli -liconv";
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.shafik.hush.cli;
+				PRODUCT_NAME = hush;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		D4A8E9AADCAF393AD87A7F65 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		EEC5B3E1C83BE0308DFAF3CF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(RUST_LIB_DIR)";
+				OTHER_LDFLAGS = "-lhush_daemon -lbsm -liconv -framework Security -framework CoreFoundation";
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.shafik.hush.daemon;
+				PRODUCT_NAME = hushd;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		F323224B272A8266C9A55604 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Extension/Extension.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/../crates/hush-extension/include";
+				INFOPLIST_FILE = Extension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(RUST_LIB_DIR)";
+				OTHER_LDFLAGS = "-lhush_extension -lbsm -liconv -framework Security -framework CoreFoundation";
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.shafik.hush.extension;
+				PRODUCT_NAME = xyz.shafik.hush.extension;
+				SDKROOT = macosx;
+				SWIFT_OBJC_BRIDGING_HEADER = "Extension/Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		177968F7A9DE2E587E4673AC /* Build configuration list for PBXNativeTarget "Hush" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0A8D4D0F2032A9B637FE6B21 /* Debug */,
+				6DBB96D1DC366948035ECD48 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		3B8F02FD4BF851FFC6846DDF /* Build configuration list for PBXNativeTarget "HushExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8CB57E31C68FA45BCC20E7D8 /* Debug */,
+				F323224B272A8266C9A55604 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5E562B37A696A22839D3BF87 /* Build configuration list for PBXProject "Hush" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5A7331402C57388FC0819F74 /* Debug */,
+				1FAC0BCB90171D57937F6700 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		95D3F1BD097A0C4371044A12 /* Build configuration list for PBXNativeTarget "hushd" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				484B544FE2401599CBAD4F2E /* Debug */,
+				EEC5B3E1C83BE0308DFAF3CF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		C25072869A805A8DE8700BD3 /* Build configuration list for PBXAggregateTarget "Rust" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				33823603FEB2F675FB96B9B0 /* Debug */,
+				D4A8E9AADCAF393AD87A7F65 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		DEE909D71D8BAB0452B943A3 /* Build configuration list for PBXNativeTarget "hush-cli" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				08675D89CB926F72F815CF10 /* Debug */,
+				A5C83E5A7373CD3A3FE9F0F5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 0F21E0AB7C84BD6590133952 /* Project object */;
+}

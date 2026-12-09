@@ -1,6 +1,4 @@
-//! Dioxus desktop app.
-
+//! Development entry point; the bundled app calls `hush_app_main` instead.
 fn main() {
-    eprintln!("hush-app: not implemented yet (stage 1 scaffold)");
-    std::process::exit(1);
+    hush_ui::run();
 }
