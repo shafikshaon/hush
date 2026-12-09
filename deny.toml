@@ -1,3 +1,7 @@
+# macOS only (ADR 011): check the dependency graph for the targets we ship.
+[graph]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+
 # Allowlist from the product brief. Additions need an ADR in docs/DECISIONS.md.
 [licenses]
 allow = [

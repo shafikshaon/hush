@@ -207,6 +207,11 @@ pub fn fetch(
         .https_only(true)
         .timeout_global(Some(Duration::from_secs(120)))
         .user_agent("Hush blocklist updater")
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
         .build()
         .into();
     let mut req = agent.get(url);
@@ -458,5 +463,29 @@ mod tests {
             fetch(info.url.as_deref().unwrap(), None, None),
             Err(ListError::NotHttps)
         ));
+    }
+
+    /// Live download through the system trust store. Run with `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "needs network"]
+    fn downloads_a_real_list_and_honours_validators() {
+        let url = "https://www.spamhaus.org/drop/drop_v4.json";
+        let Fetched::Updated {
+            text,
+            etag,
+            last_modified,
+            ..
+        } = fetch(url, None, None).unwrap()
+        else {
+            panic!("expected data")
+        };
+        let parsed = parse(ListFormat::Addresses, &text);
+        assert!(parsed.networks.len() > 100, "{}", parsed.networks.len());
+        if etag.is_some() || last_modified.is_some() {
+            assert!(matches!(
+                fetch(url, etag.as_deref(), last_modified.as_deref()).unwrap(),
+                Fetched::NotModified
+            ));
+        }
     }
 }
