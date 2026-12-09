@@ -529,6 +529,36 @@ impl Daemon {
             }
             self.dirty.insert(flow_id);
             out.push(Effect::Event(Event::Connection(Box::new(f.event.clone()))));
+            let updated = f.event.clone();
+            for entry in self.alerts.values_mut() {
+                if entry.alert.connection.id == updated.id {
+                    entry.alert.connection = updated.clone();
+                }
+            }
+        }
+        out
+    }
+
+    /// Leaving Alert mode: settles everything waiting the way the new mode
+    /// would have, and keeps the alerts for review.
+    fn settle_pending_for_mode(&mut self, now: UnixTime) -> Vec<Effect> {
+        let action = match self.settings.mode {
+            FilterMode::Alert => return Vec::new(),
+            FilterMode::SilentAllow => Action::Allow,
+            FilterMode::SilentDeny => Action::Deny,
+        };
+        let waiting: Vec<(u64, Vec<u64>)> =
+            self.alerts.iter().filter(|(_, a)| a.alert.pending).map(|(id, a)| (*id, a.flows.clone())).collect();
+        let mut out = Vec::new();
+        for (id, flows) in waiting {
+            for f in flows {
+                out.extend(self.settle_flow(f, action, DecidedBy::SilentMode, now));
+            }
+            if let Some(entry) = self.alerts.get_mut(&id) {
+                entry.alert.pending = false;
+                entry.flows.clear();
+                out.push(Effect::Event(Event::Alert(Box::new(entry.alert.clone()))));
+            }
         }
         out
     }
@@ -777,6 +807,7 @@ impl Daemon {
                 let profile_changed = s.profile != self.settings.profile;
                 self.settings = s;
                 let mut out = self.config_effects();
+                out.extend(self.settle_pending_for_mode(now));
                 if profile_changed {
                     out.extend(self.publish());
                 }
@@ -785,7 +816,9 @@ impl Daemon {
             Request::SetMode(m) => {
                 self.settings.mode = m;
                 tryr!(self.store.put_settings(&self.settings));
-                (Response::Ok, self.config_effects())
+                let mut out = self.config_effects();
+                out.extend(self.settle_pending_for_mode(now));
+                (Response::Ok, out)
             }
             Request::SetProfile(p) => self.set_profile(p),
             Request::ListRules => (Response::Rules(self.rules.clone()), Vec::new()),

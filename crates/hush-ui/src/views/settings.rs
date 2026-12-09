@@ -1,0 +1,172 @@
+//! Settings, application groups, backup and restore, attributions.
+
+use dioxus::prelude::*;
+use hush_core::{AppGroup, CodeId, FilterMode, GroupId, GroupMembers, ProcessKey, Tone};
+use hush_ipc::{AppGroupInfo, Request, Response};
+
+use super::use_store;
+
+#[cfg(target_os = "macos")]
+fn open_at_login_control(at_login: &mut Signal<bool>, mut note: Signal<Option<String>>) -> Element {
+    let mut at_login = *at_login;
+    rsx! {
+        label { input { r#type: "checkbox", checked: at_login(), onchange: move |e: FormEvent| {
+            match crate::setup::set_open_at_login(e.checked()) {
+                Ok(()) => at_login.set(crate::setup::open_at_login()),
+                Err(err) => note.set(Some(err)),
+            }
+        } } " open Hush when I log in" }
+    }
+}
+
+#[component]
+pub fn Settings() -> Element {
+    let s = use_store();
+    let version = s.data().rules_version;
+    let mut note = use_signal(|| None::<String>);
+    let mut group_name = use_signal(String::new);
+    let mut group_members = use_signal(String::new);
+    let data = {
+        let s = s.clone();
+        use_resource(move || {
+            let s = s.clone();
+            async move {
+                let _ = version;
+                let st = match s.call(Request::GetSettings).await {
+                    Response::Settings(st) => Some(*st),
+                    _ => None,
+                };
+                let groups = match s.call(Request::ListAppGroups).await {
+                    Response::AppGroups(g) => g,
+                    _ => Vec::new(),
+                };
+                (st, groups)
+            }
+        })
+    };
+    let call = {
+        let s = s.clone();
+        move |req: Request| {
+            let s = s.clone();
+            spawn(async move {
+                if let Response::Error(e) = s.call(req).await {
+                    note.set(Some(e));
+                }
+            });
+        }
+    };
+    let (settings, groups) = data.read().clone().unwrap_or_default();
+    let Some(st) = settings else { return rsx! { h1 { "Settings" } p { class: "muted", "Connecting…" } } };
+    let set = {
+        let call = call.clone();
+        let base = st.clone();
+        move |f: Box<dyn Fn(&mut hush_core::Settings)>| {
+            let mut st = base.clone();
+            f(&mut st);
+            call(Request::SetSettings(Box::new(st)));
+        }
+    };
+    let mut prefs = use_signal(crate::prefs::load);
+    #[cfg(target_os = "macos")]
+    let mut at_login = use_signal(crate::setup::open_at_login);
+    rsx! {
+        h1 { "Settings" }
+        if let Some(n) = note() { div { class: "banner", onclick: move |_| note.set(None), "{n}" } }
+        h2 { "App" }
+        div { class: "card form",
+            label { "Dock" }
+            label { input { r#type: "checkbox", checked: prefs().show_in_dock, onchange: move |e: FormEvent| {
+                let mut p = prefs();
+                p.show_in_dock = e.checked();
+                crate::prefs::save(&p);
+                crate::prefs::apply_dock(p.show_in_dock);
+                prefs.set(p);
+            } } " show Hush in the Dock (otherwise it lives in the menu bar only)" }
+            label { "Login" }
+            {open_at_login_control(&mut at_login, note)}
+        }
+        h2 { "Filtering" }
+        div { class: "card form",
+            label { "New connections" }
+            select { onchange: { let set = set.clone(); move |e: FormEvent| { let m = match e.value().as_str() { "allow" => FilterMode::SilentAllow, "deny" => FilterMode::SilentDeny, _ => FilterMode::Alert }; set(Box::new(move |s| s.mode = m)); } },
+                option { value: "alert", selected: st.mode == FilterMode::Alert, "Ask me (alert)" }
+                option { value: "allow", selected: st.mode == FilterMode::SilentAllow, "Silent: allow and queue for review" }
+                option { value: "deny", selected: st.mode == FilterMode::SilentDeny, "Silent: deny and queue for review" }
+            }
+            label { "If Hush is not working" }
+            select { onchange: { let set = set.clone(); move |e: FormEvent| { let open = e.value() == "open"; set(Box::new(move |s| s.fail_open = open)); } },
+                option { value: "open", selected: st.fail_open, "Allow connections (recommended)" }
+                option { value: "closed", selected: !st.fail_open, "Block connections no rule allows" }
+            }
+            label { "Keep connection log" }
+            div { class: "row", input { r#type: "number", min: "1", max: "366", value: "{st.log_retention_days}", onchange: { let set = set.clone(); move |e: FormEvent| { let d = e.value().parse().unwrap_or(30); set(Box::new(move |s| s.log_retention_days = d)); } } } span { "days" } }
+            label { "Keep traffic statistics" }
+            div { class: "row", input { r#type: "number", min: "1", max: "12", value: "{st.traffic_retention_months}", onchange: { let set = set.clone(); move |e: FormEvent| { let m = e.value().parse().unwrap_or(12); set(Box::new(move |s| s.traffic_retention_months = m)); } } } span { "months" } }
+            label { "Sounds" }
+            label { input { r#type: "checkbox", checked: st.sounds, onchange: { let set = set.clone(); move |e: FormEvent| { let on = e.checked(); set(Box::new(move |s| s.sounds = on)); } } } " play sounds chosen in rules" }
+            label { "Sound for denied connections" }
+            div { class: "row",
+                select { onchange: { let set = set.clone(); move |e: FormEvent| { let t = Tone::ALL.into_iter().find(|t| format!("{t:?}") == e.value()); set(Box::new(move |s| s.deny_tone = t)); } },
+                    option { value: "", selected: st.deny_tone.is_none(), "None" }
+                    for t in Tone::ALL { option { value: "{t:?}", selected: st.deny_tone == Some(t), {format!("{t:?}")} } }
+                }
+                for t in Tone::ALL { button { class: "btn tiny", onclick: move |_| crate::tones::play(t, 20_000_000), {format!("▶ {t:?}")} } }
+            }
+            label { "Subscriptions" }
+            label { input { r#type: "checkbox", checked: st.approve_subscription_allows, onchange: { let set = set.clone(); move |e: FormEvent| { let on = e.checked(); set(Box::new(move |s| s.approve_subscription_allows = on)); } } } " hold new allow rules from subscriptions until I enable them" }
+        }
+        h2 { "Application groups" }
+        for g in groups.clone() {
+            div { class: "card row small", key: "{g.group.id.0}",
+                b { class: "grow", "{g.name}" }
+                span { class: "muted", {match &g.group.members {
+                    GroupMembers::System => "all system processes".to_string(),
+                    GroupMembers::PathPrefix(p) => format!("everything under {p}"),
+                    GroupMembers::Keys(k) => format!("{} programs", k.len()),
+                }} }
+                if !g.builtin { button { class: "btn tiny", onclick: { let call = call.clone(); move |_| call(Request::DeleteAppGroup(g.group.id)) }, "Delete" } }
+            }
+        }
+        div { class: "card form",
+            label { "New group" }
+            input { r#type: "text", placeholder: "Name", value: "{group_name}", oninput: move |e| group_name.set(e.value()) }
+            label { "Programs" }
+            input { r#type: "text", placeholder: "Executable paths or TEAM/identifier, comma separated", value: "{group_members}", oninput: move |e| group_members.set(e.value()) }
+            span {}
+            button { class: "btn primary", onclick: { let call = call.clone(); move |_| {
+                let keys: Vec<ProcessKey> = group_members().split(',').map(str::trim).filter(|x| !x.is_empty()).map(|x| {
+                    if x.starts_with('/') { ProcessKey::Path(x.into()) } else {
+                        let (team, id) = x.split_once('/').unwrap_or(("apple", x));
+                        ProcessKey::Code(CodeId { team: (team != "apple").then(|| team.into()), signing_id: id.into() })
+                    }
+                }).collect();
+                if group_name().trim().is_empty() || keys.is_empty() { note.set(Some("A group needs a name and at least one program.".into())); return; }
+                call(Request::PutAppGroup(AppGroupInfo { group: AppGroup { id: GroupId(0), members: GroupMembers::Keys(keys) }, name: group_name().trim().into(), builtin: false }));
+                group_name.set(String::new()); group_members.set(String::new());
+            } }, "Add group" }
+        }
+        h2 { "Backup" }
+        div { class: "card row",
+            div { class: "grow small muted", "Settings, rules, groups, profiles and list sources in one file. History is not included." }
+            button { class: "btn", onclick: { let s = s.clone(); move |_| { let s = s.clone(); spawn(async move {
+                let Response::Text(t) = s.call(Request::Backup).await else { return };
+                if let Some(f) = rfd::AsyncFileDialog::new().set_file_name("Hush backup.json").save_file().await {
+                    match f.write(t.as_bytes()).await { Ok(()) => note.set(Some("Backup saved.".into())), Err(e) => note.set(Some(e.to_string())) }
+                }
+            }); } }, "Back up…" }
+            button { class: "btn", onclick: { let s = s.clone(); move |_| { let s = s.clone(); spawn(async move {
+                let Some(f) = rfd::AsyncFileDialog::new().add_filter("Hush backup", &["json"]).pick_file().await else { return };
+                let text = String::from_utf8_lossy(&f.read().await).into_owned();
+                match s.call(Request::Restore(text)).await { Response::Ok => note.set(Some("Restored.".into())), Response::Error(e) => note.set(Some(e)), _ => {} }
+            }); } }, "Restore…" }
+            button { class: "btn deny", onclick: { let call = call.clone(); move |_| call(Request::ClearHistory) }, "Erase history" }
+        }
+        h2 { "About" }
+        div { class: "card small muted",
+            div { {format!("Hush {}", env!("CARGO_PKG_VERSION"))} }
+            div { "IP Geolocation by DB-IP (db-ip.com), CC BY 4.0. Map: Made with Natural Earth (public domain)." }
+            div { "Blocklists belong to their publishers; licenses are shown on the Blocklists page." }
+            div { "Hush is a privacy tool, not a security boundary: software with administrator or kernel access can bypass it." }
+        }
+    }
+}

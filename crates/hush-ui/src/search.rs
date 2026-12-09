@@ -4,8 +4,9 @@
 //! (`30m`, `2h`, `7d`, `4w`), and the flags `denied`, `allowed`, `incoming`,
 //! `outgoing`. Values with spaces go in quotes: `city:"New York"`.
 
+use hush_core::Direction;
 use hush_core::UnixTime;
-use hush_ipc::{ConnectionEvent, ConnectionQuery, Direction, Verdict};
+use hush_ipc::{ConnectionEvent, ConnectionQuery, Verdict};
 
 /// A parsed search.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

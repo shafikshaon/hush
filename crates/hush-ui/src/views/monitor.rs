@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use dioxus::prelude::*;
 use hush_core::{Action, DirectionMatch, PortRange, ProcessKey, ProcessMatcher, RemoteMatcher, Rule, RuleMeta, RuleOrigin, RuleRecord};
-use hush_ipc::{ConnectionEvent, DecidedBy, Request, Resolution, Response, RuleMatch, TrafficPoint, TrafficQuery, Verdict};
+use hush_ipc::{ConnectionEvent, DecidedBy, Request, Response, RuleMatch, TrafficPoint, TrafficQuery, Verdict};
 
 use super::live::bytes;
 use super::use_store;
@@ -49,7 +49,7 @@ fn server(c: &ConnectionEvent) -> String {
 }
 
 fn domain(c: &ConnectionEvent) -> String {
-    c.hostname.as_deref().map(crate::names::registrable_domain).unwrap_or_else(|| c.remote_ip.to_string())
+    c.hostname.as_deref().map(hush_core::name::registrable_domain).unwrap_or_else(|| c.remote_ip.to_string())
 }
 
 /// Groups connections two levels deep.
@@ -71,7 +71,7 @@ pub fn group(rows: &[ConnectionEvent], by: GroupBy) -> Vec<Group> {
         .into_iter()
         .map(|(label, kids)| {
             let mut children: Vec<Group> = kids.into_values().collect();
-            children.sort_by(|x, y| y.count.cmp(&x.count));
+            children.sort_by_key(|x| std::cmp::Reverse(x.count));
             Group {
                 label,
                 count: children.iter().map(|c| c.count).sum(),
@@ -82,12 +82,16 @@ pub fn group(rows: &[ConnectionEvent], by: GroupBy) -> Vec<Group> {
             }
         })
         .collect();
-    out.sort_by(|x, y| y.count.cmp(&x.count));
+    out.sort_by_key(|x| std::cmp::Reverse(x.count));
     out
 }
 
+/// A map marker: latitude, longitude, connections, denied, country code.
+type MapPoint = (f32, f32, usize, usize, String);
+
 /// Time ranges offered above the chart.
-const RANGES: [(&str, u64); 6] = [("1 h", 3600), ("6 h", 6 * 3600), ("24 h", 86_400), ("7 d", 7 * 86_400), ("30 d", 30 * 86_400), ("12 mo", 365 * 86_400)];
+const RANGES: [(&str, u64); 6] =
+    [("1 h", 3600), ("6 h", 6 * 3600), ("24 h", 86_400), ("7 d", 7 * 86_400), ("30 d", 30 * 86_400), ("12 mo", 365 * 86_400)];
 
 #[component]
 pub fn Monitor() -> Element {
@@ -157,7 +161,7 @@ pub fn Monitor() -> Element {
     let groups = group(&rows, by());
     let total_denied = rows.iter().filter(|c| c.verdict == Verdict::Denied).count();
     let total_bytes: u64 = rows.iter().map(|c| c.bytes_in + c.bytes_out).sum();
-    let mut points: BTreeMap<(i32, i32), (f32, f32, usize, usize, String)> = BTreeMap::new();
+    let mut points: BTreeMap<(i32, i32), MapPoint> = BTreeMap::new();
     for c in &rows {
         if let (Some(lat), Some(lon)) = (c.location.lat, c.location.lon) {
             let key = ((lat * 2.0) as i32, (lon * 2.0) as i32);
@@ -234,7 +238,14 @@ fn Chart(points: Vec<TrafficPoint>, on_select: EventHandler<(u64, u64)>) -> Elem
     let n = points.len();
     let in_drag = |i: usize| drag().is_some_and(|(a, b)| (a.min(b)..=a.max(b)).contains(&i));
     let label = hover().and_then(|i| points.get(i)).map(|p| {
-        format!("{} · in {} · out {} · {} allowed · {} denied", hush_core::time::format_utc(p.ts), bytes(p.bytes_in), bytes(p.bytes_out), p.allowed, p.denied)
+        format!(
+            "{} · in {} · out {} · {} allowed · {} denied",
+            hush_core::time::format_utc(p.ts),
+            bytes(p.bytes_in),
+            bytes(p.bytes_out),
+            p.allowed,
+            p.denied
+        )
     });
     let pts = points.clone();
     rsx! {
@@ -269,7 +280,7 @@ fn Chart(points: Vec<TrafficPoint>, on_select: EventHandler<(u64, u64)>) -> Elem
 }
 
 #[component]
-fn WorldMap(points: Vec<(f32, f32, usize, usize, String)>, on_country: EventHandler<String>) -> Element {
+fn WorldMap(points: Vec<MapPoint>, on_country: EventHandler<String>) -> Element {
     let max = points.iter().map(|p| p.2).max().unwrap_or(1).max(1) as f32;
     rsx! {
         svg { class: "map", view_box: "0 0 3600 1800", preserve_aspect_ratio: "xMidYMid meet",
@@ -292,7 +303,7 @@ fn WorldMap(points: Vec<(f32, f32, usize, usize, String)>, on_country: EventHand
 /// Builds a rule for "this app to this server".
 pub fn quick_rule(c: &ConnectionEvent, action: Action, minutes: Option<u32>) -> RuleRecord {
     let remote = match &c.hostname {
-        Some(h) if c.direction == hush_ipc::Direction::Outgoing => RemoteMatcher::Hosts(vec![h.clone()]),
+        Some(h) if c.direction == hush_core::Direction::Outgoing => RemoteMatcher::Hosts(vec![h.clone()]),
         _ => RemoteMatcher::Addresses(vec![hush_core::net::IpNet::host(c.remote_ip)]),
     };
     let mut rule = Rule::new(0, action, remote);
@@ -300,7 +311,7 @@ pub fn quick_rule(c: &ConnectionEvent, action: Action, minutes: Option<u32>) -> 
         Some(id) => ProcessKey::Code(id.clone()),
         None => ProcessKey::Path(c.app.path.clone().into()),
     });
-    rule.direction = if c.direction == hush_ipc::Direction::Incoming { DirectionMatch::Incoming } else { DirectionMatch::Outgoing };
+    rule.direction = if c.direction == hush_core::Direction::Incoming { DirectionMatch::Incoming } else { DirectionMatch::Outgoing };
     rule.ports = PortRange::ANY;
     let mut meta = RuleMeta::new(RuleOrigin::User, now());
     if let Some(m) = minutes {
@@ -319,7 +330,7 @@ fn Inspector(conn: ConnectionEvent) -> Element {
     let mut note = use_signal(|| None::<String>);
     {
         let s = s.clone();
-        let _ = use_resource(move || {
+        use_resource(move || {
             let s = s.clone();
             async move {
                 // Re-run when rules change.
@@ -330,6 +341,7 @@ fn Inspector(conn: ConnectionEvent) -> Element {
             }
         });
     }
+    let c = conn.clone();
     let act = move |action: Action, minutes: Option<u32>| {
         let s = s.clone();
         let rec = quick_rule(&conn, action, minutes);
@@ -345,7 +357,6 @@ fn Inspector(conn: ConnectionEvent) -> Element {
             });
         }
     };
-    let c = conn.clone();
     rsx! {
         div { class: "card inspector",
             div { class: "row",
@@ -392,7 +403,8 @@ fn Inspector(conn: ConnectionEvent) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hush_ipc::{AppInfo, Direction, Location};
+    use hush_core::Direction;
+    use hush_ipc::{AppInfo, Location};
 
     fn c(id: u64, app: &str, host: &str, cc: &str, verdict: Verdict) -> ConnectionEvent {
         ConnectionEvent {

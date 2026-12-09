@@ -49,7 +49,8 @@ pub fn search_domains(text: &str) -> Vec<String> {
         .filter_map(|l| l.trim().strip_prefix("search").or_else(|| l.trim().strip_prefix("domain")))
         .flat_map(|rest| rest.split_whitespace().map(str::to_lowercase).collect::<Vec<_>>())
         .collect();
-    out.dedup();
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|d| seen.insert(d.clone()));
     out
 }
 
@@ -99,6 +100,6 @@ mod tests {
         assert_eq!(parse_route_gateway(route).as_deref(), Some("192.168.1.1"));
         assert_eq!(parse_arp_mac("? (192.168.1.1) at A4:2B:B0:11:22:33 on en0 ifscope [ethernet]\n").as_deref(), Some("a4:2b:b0:11:22:33"));
         assert_eq!(parse_arp_mac("? (192.168.1.1) at (incomplete) on en0\n"), None);
-        assert_eq!(search_domains("search home.lan corp.example\nnameserver 1.1.1.1\ndomain home.lan\n"), ["home.lan", "corp.example", "home.lan"]);
+        assert_eq!(search_domains("search home.lan corp.example\nnameserver 1.1.1.1\ndomain home.lan\n"), ["home.lan", "corp.example"]);
     }
 }

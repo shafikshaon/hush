@@ -46,6 +46,28 @@ pub fn in_domain(host: &str, domain: &str) -> bool {
     host == domain || (host.len() > domain.len() && host.ends_with(domain) && host.as_bytes()[host.len() - domain.len() - 1] == b'.')
 }
 
+/// Two-label public suffixes common enough to special-case (`example.co.uk`).
+const SECOND_LEVEL: &[&str] = &["co", "com", "net", "org", "gov", "edu", "ac", "or", "ne", "go"];
+
+/// The registrable domain of a host, by a simple heuristic: the last two
+/// labels, or three when the second-to-last is a common second-level label
+/// under a country code (`bbc.co.uk`).
+pub fn registrable_domain(host: &str) -> String {
+    let labels: Vec<&str> = host.split('.').collect();
+    let n = labels.len();
+    if n <= 2 {
+        return host.to_owned();
+    }
+    let take = if labels[n - 1].len() == 2 && SECOND_LEVEL.contains(&labels[n - 2]) { 3 } else { 2 };
+    labels[n - take.min(n)..].join(".")
+}
+
+/// Domains an answer could cover, from the host itself up to the registrable domain.
+pub fn domain_choices(host: &str) -> Vec<String> {
+    let top = registrable_domain(host);
+    suffixes(host).take_while(|s| s.len() >= top.len()).map(str::to_owned).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,6 +79,15 @@ mod tests {
         for bad in ["", ".", "a..b", "exa mple.com", "ünicode.de", &"a".repeat(64)] {
             assert!(normalize(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn registrable_domains() {
+        assert_eq!(registrable_domain("a.b.example.com"), "example.com");
+        assert_eq!(registrable_domain("www.bbc.co.uk"), "bbc.co.uk");
+        assert_eq!(registrable_domain("localhost"), "localhost");
+        assert_eq!(domain_choices("a.b.example.com"), ["a.b.example.com", "b.example.com", "example.com"]);
+        assert_eq!(domain_choices("example.com"), ["example.com"]);
     }
 
     #[test]

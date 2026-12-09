@@ -391,3 +391,24 @@ fn builtin_groups_are_protected_and_catalog_is_seeded() {
     assert_eq!(d.tick(200).iter().filter(|e| matches!(e, Effect::RefreshList(_))).count(), 0, "not while in flight");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn switching_to_silent_mode_releases_waiting_connections() {
+    let mut r = rig();
+    let d = &mut r.d;
+    d.handle_ext(ExtToDaemon::Flow { info: flow(1, "a.test", 443), outcome: FlowOutcome::Paused }, 10_000);
+    d.handle_ext(ExtToDaemon::Flow { info: flow(2, "b.test", 443), outcome: FlowOutcome::Paused }, 10_000);
+    let (_, out) = d.handle_request(Request::SetMode(FilterMode::SilentAllow), 10_001);
+    let mut settled = resolves(&out);
+    settled.sort_unstable_by_key(|x| x.0);
+    assert_eq!(settled, vec![(1, Action::Allow), (2, Action::Allow)]);
+    let a = alerts(d);
+    assert_eq!(a.len(), 2, "kept for review");
+    assert!(a.iter().all(|x| !x.pending));
+    assert!(
+        a.iter().all(|x| x.connection.verdict == Verdict::Allowed && x.connection.decided_by == DecidedBy::SilentMode),
+        "review items show the outcome"
+    );
+    let Response::Status(st) = d.handle_request(Request::Status, 0).0 else { panic!() };
+    assert_eq!(st.pending_alerts, 0);
+}

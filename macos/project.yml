@@ -78,6 +78,8 @@ targets:
     platform: macOS
     sources:
       - App/main.c
+      - path: App/AppIcon.icns
+        buildPhase: resources
       - path: App/LaunchDaemons/xyz.shafik.hush.daemon.plist
         buildPhase:
           copyFiles:

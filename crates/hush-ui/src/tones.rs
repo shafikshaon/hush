@@ -41,7 +41,9 @@ fn note(freq: f32, secs: f32, volume: f32) -> Vec<i16> {
 }
 
 fn click(volume: f32) -> Vec<i16> {
-    (0..(RATE / 200) as usize).map(|i| (((i as f32 * 1.7).sin()) * (1.0 - i as f32 / (RATE / 200) as f32) * volume * 32_000.0) as i16).collect()
+    (0..(RATE / 200) as usize)
+        .map(|i| (((i as f32 * 1.7).sin()) * (1.0 - i as f32 / (RATE / 200) as f32) * volume * 32_000.0) as i16)
+        .collect()
 }
 
 fn silence(secs: f32) -> Vec<i16> {
@@ -61,7 +63,7 @@ pub fn render(tone: Tone, bytes: u64) -> Vec<u8> {
         Tone::Chime => [note(880.0, 0.12, 0.35), note(1318.5, 0.25, 0.35)].concat(),
         Tone::Buzz => {
             let n = (0.18 * RATE as f32) as usize;
-            (0..n).map(|i| if (i / (RATE as usize / 240)) % 2 == 0 { 5000 } else { -5000 }).collect()
+            (0..n).map(|i| if (i / (RATE as usize / 240)).is_multiple_of(2) { 5000 } else { -5000 }).collect()
         }
         Tone::Rise => {
             // Sweep upwards; bigger transfers climb higher and last longer.
@@ -103,12 +105,9 @@ pub fn play(tone: Tone, bytes: u64) {
         use objc2_app_kit::NSSound;
         use objc2_foundation::NSData;
         let data = NSData::with_bytes(&render(tone, bytes));
-        // SAFETY: NSSound copies the data; play() returns immediately and the sound
-        // keeps itself alive while playing.
-        unsafe {
-            if let Some(sound) = NSSound::initWithData(NSSound::alloc(), &data) {
-                sound.play();
-            }
+        // NSSound copies the data; play() returns immediately and the sound keeps itself alive while playing.
+        if let Some(sound) = NSSound::initWithData(NSSound::alloc(), &data) {
+            sound.play();
         }
     }
 }

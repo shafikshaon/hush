@@ -1,8 +1,12 @@
 //! The Hush desktop app.
 
+pub mod netwatch;
+pub mod prefs;
+pub mod search;
 #[cfg(target_os = "macos")]
 pub mod setup;
 pub mod store;
+pub mod tones;
 mod views;
 
 /// Starts the app (blocks until it quits).

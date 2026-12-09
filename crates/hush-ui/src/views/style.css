@@ -34,3 +34,49 @@ td { padding: 4px 8px; border-bottom: 1px solid color-mix(in srgb, var(--line) 5
 tr.sel td { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .v-allowed { color: var(--allow); } .v-denied { color: var(--deny); font-weight: 600; } .v-pending { color: var(--warn); }
 .status-ok { color: var(--allow); } .status-bad { color: var(--deny); } .status-warn { color: var(--warn); }
+.toolbar { margin-bottom: 10px; flex-wrap: wrap; }
+.monitor-body { display: flex; gap: 14px; min-height: 0; }
+.groups { flex: 1.2; min-width: 0; max-height: calc(100vh - 290px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 4px; }
+.side { flex: 1; min-width: 0; max-height: calc(100vh - 290px); overflow: auto; }
+.group-row { display: flex; gap: 8px; align-items: center; padding: 5px 8px; border-radius: 6px; }
+.group-row:hover, .group-child:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.group-child { display: flex; gap: 8px; align-items: center; padding: 3px 8px 3px 28px; border-radius: 6px; }
+.group-child.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.chev { width: 12px; color: var(--muted); }
+.chart { display: flex; align-items: flex-end; gap: 1px; height: 90px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px; position: relative; }
+.chart-empty { margin: auto; }
+.chart-label { margin: 4px 0 10px; min-height: 16px; }
+.bar { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; position: relative; min-width: 2px; }
+.bar.sel { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.bar-in { background: var(--accent); opacity: .85; }
+.bar-out { background: var(--allow); opacity: .7; }
+.bar-deny { position: absolute; top: 0; left: 0; right: 0; height: 3px; background: var(--deny); }
+.map { width: 100%; height: auto; background: color-mix(in srgb, var(--accent) 6%, var(--panel)); border: 1px solid var(--line); border-radius: 10px; }
+.map .land { fill: color-mix(in srgb, var(--text) 16%, transparent); }
+.map .dot { fill: var(--accent); fill-opacity: .65; stroke: white; stroke-width: 3; cursor: pointer; }
+.map .dot.denied { fill: var(--deny); }
+.inspector table.kv td:first-child { color: var(--muted); width: 90px; }
+.inspector .decides { font-weight: 600; }
+.rules-layout { display: flex; gap: 14px; }
+.rule-groups { width: 220px; display: flex; flex-direction: column; gap: 4px; }
+.rule-groups .nav { align-items: center; gap: 6px; }
+.modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 10; }
+.modal { background: var(--bg); border-radius: 12px; padding: 18px 20px; width: 640px; max-height: 90vh; overflow: auto; box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+.form { display: grid; grid-template-columns: 170px 1fr; gap: 8px 12px; align-items: center; }
+.form > label { color: var(--muted); }
+textarea.entries { width: 100%; font: 12px ui-monospace, Menlo, monospace; margin-top: 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
+button.tiny { padding: 1px 6px; font-size: 11px; }
+button.small { padding: 2px 8px; font-size: 12px; }
+.alert { padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+.alert-title { font-size: 15px; margin-bottom: 4px; }
+.alert-buttons button { min-width: 90px; }
+.cc { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.cc-head { padding: 2px 2px 6px; }
+.cc-w.s { padding: 8px 10px; }
+.cc-w.l .cc-list { max-height: 360px; }
+.cc-list { max-height: 170px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.seg { display: flex; gap: 4px; margin-top: 4px; } .seg button { flex: 1; }
+.insights .big { font-size: 20px; font-weight: 600; }
+.spark { display: flex; align-items: flex-end; gap: 1px; height: 54px; margin: 4px 0; }
+.spark-bar { flex: 1; background: var(--accent); opacity: .7; border-radius: 1px; }
+.spark-bar.sel { opacity: 1; background: var(--warn); }

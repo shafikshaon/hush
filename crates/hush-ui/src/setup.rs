@@ -336,7 +336,10 @@ pub fn install_daemon_with_admin() -> Result<(), String> {
          /usr/bin/install -o root -g wheel -m 644 '{tmp}' '{LEGACY_PLIST}' && \
          /bin/launchctl bootstrap system '{LEGACY_PLIST}'"
     );
-    let script = format!("do shell script \"{}\" with administrator privileges with prompt \"Hush needs to install its background service.\"", shell.replace('\\', "\\\\").replace('"', "\\\""));
+    let script = format!(
+        "do shell script \"{}\" with administrator privileges with prompt \"Hush needs to install its background service.\"",
+        shell.replace('\\', "\\\\").replace('"', "\\\"")
+    );
     let out = std::process::Command::new("/usr/bin/osascript").arg("-e").arg(&script).output().map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&tmp);
     if out.status.success() {
@@ -368,6 +371,26 @@ pub fn unregister_daemon() -> Result<(), String> {
     unsafe { daemon_service().unregisterAndReturnError() }.map_err(|e| e.localizedDescription().to_string())
 }
 
+/// Whether the app opens at login.
+pub fn open_at_login() -> bool {
+    // SAFETY: plain getters.
+    unsafe { SMAppService::mainAppService().status() == SMAppServiceStatus::Enabled }
+}
+
+/// Makes the app open (or not) at login.
+pub fn set_open_at_login(on: bool) -> Result<(), String> {
+    // SAFETY: plain message sends; errors are returned, not thrown.
+    let service = unsafe { SMAppService::mainAppService() };
+    let result = if on {
+        // SAFETY: as above.
+        unsafe { service.registerAndReturnError() }
+    } else {
+        // SAFETY: as above.
+        unsafe { service.unregisterAndReturnError() }
+    };
+    result.map_err(|e| e.localizedDescription().to_string())
+}
+
 /// Opens System Settings at Login Items, where the daemon is approved.
 pub fn open_login_items() {
     // SAFETY: plain class method.
@@ -378,7 +401,6 @@ pub fn open_login_items() {
 pub fn open_extension_settings() {
     let _ = std::process::Command::new("open").arg("x-apple.systempreferences:com.apple.LoginItems-Settings.extension").status();
 }
-
 
 #[cfg(test)]
 mod tests {

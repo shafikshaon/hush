@@ -18,6 +18,7 @@ path = "src/main.rs"
 dioxus = { version = "0.7.10", features = ["desktop"] }
 hush-core = { path = "../hush-core" }
 hush-ipc = { path = "../hush-ipc" }
+rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time", "macros"] }
@@ -27,6 +28,9 @@ tracing = "0.1.44"
 block2 = "0.6.2"
 dispatch2 = "0.3.1"
 objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", features = ["NSSound", "NSApplication", "NSResponder", "NSRunningApplication"] }
+objc2-core-location = "0.3.2"
+objc2-core-wlan = "0.3.2"
 objc2-foundation = "0.3.2"
 objc2-network-extension = "0.3.2"
 objc2-service-management = "0.3.2"

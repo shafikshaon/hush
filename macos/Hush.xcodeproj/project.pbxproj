@@ -25,6 +25,7 @@
 /* Begin PBXBuildFile section */
 		0766F41F3E1B3DCD2A429F8C /* main.c in Sources */ = {isa = PBXBuildFile; fileRef = 141D2973DEC74DFF9320709A /* main.c */; };
 		09F2AE8366BEAA9DFD5EBD56 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 405236C85A86B23BA1EA7569 /* main.swift */; };
+		1EAD243EB61A9E92F3133E88 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = F387765E80D21EA5C63E3435 /* AppIcon.icns */; };
 		212B52608375FFA13E6E28C2 /* HushExtension.systemextension in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 770DC6E5046BD1EB571C03FA /* HushExtension.systemextension */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		49616F7934DBD8A2A8BAB354 /* main.c in Sources */ = {isa = PBXBuildFile; fileRef = D9A38DF8724A2E42460F5A00 /* main.c */; };
 		51323B45AC127E7981DB2D0A /* FilterDataProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7AB6935BFB5E9603E1F3FE /* FilterDataProvider.swift */; };
@@ -100,6 +101,17 @@
 		5E6C6E815DA1365091C5C89A /* Embed Dependencies */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
+			dstPath = ../Library/SystemExtensions;
+			dstSubfolderSpec = 13;
+			files = (
+				212B52608375FFA13E6E28C2 /* HushExtension.systemextension in Embed Dependencies */,
+			);
+			name = "Embed Dependencies";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		92B4EF92CBFB9C9866524A01 /* Embed Dependencies */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
 			dstPath = Contents/Helpers;
 			dstSubfolderSpec = 1;
 			files = (
@@ -108,24 +120,13 @@
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		92B4EF92CBFB9C9866524A01 /* Embed Dependencies */ = {
+		E556C102FFDB80BB9DF99EC9 /* Embed Dependencies */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
 			dstPath = "";
 			dstSubfolderSpec = 6;
 			files = (
 				A5E29FCAE0CDA511088C6779 /* hushd in Embed Dependencies */,
-			);
-			name = "Embed Dependencies";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		E556C102FFDB80BB9DF99EC9 /* Embed Dependencies */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = ../Library/SystemExtensions;
-			dstSubfolderSpec = 13;
-			files = (
-				212B52608375FFA13E6E28C2 /* HushExtension.systemextension in Embed Dependencies */,
 			);
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -145,6 +146,7 @@
 		AE7AB6935BFB5E9603E1F3FE /* FilterDataProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterDataProvider.swift; sourceTree = "<group>"; };
 		CCEC6330A6612A4F028BD038 /* Extension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Extension.entitlements; sourceTree = "<group>"; };
 		D9A38DF8724A2E42460F5A00 /* main.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = main.c; sourceTree = "<group>"; };
+		F387765E80D21EA5C63E3435 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		FBB385B07683A2EF318CCCA2 /* main.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = main.c; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -210,6 +212,7 @@
 		FFBF330A6BA344E309430813 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				F387765E80D21EA5C63E3435 /* AppIcon.icns */,
 				D9A38DF8724A2E42460F5A00 /* main.c */,
 				820104A2135CB79E93153EDE /* LaunchDaemons */,
 			);
@@ -260,6 +263,7 @@
 			buildConfigurationList = 177968F7A9DE2E587E4673AC /* Build configuration list for PBXNativeTarget "Hush" */;
 			buildPhases = (
 				3B5BE0B8938861B0F0795209 /* Sources */,
+				05B466E4A94D9C58BE3EBFF5 /* Resources */,
 				0F240B761DC3281244C1693B /* CopyFiles */,
 				E556C102FFDB80BB9DF99EC9 /* Embed Dependencies */,
 				92B4EF92CBFB9C9866524A01 /* Embed Dependencies */,
@@ -351,6 +355,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		05B466E4A94D9C58BE3EBFF5 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1EAD243EB61A9E92F3133E88 /* AppIcon.icns in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
 		009E11C62593DE97D39D922B /* Build Rust libraries */ = {

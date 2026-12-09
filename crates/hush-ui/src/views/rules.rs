@@ -1,7 +1,6 @@
 //! Rules: list, quick filters, groups, editor, import/export, tidy-up.
 
 use dioxus::prelude::*;
-use hush_core::net::IpNet;
 use hush_core::tidy::{Finding, FindingKind};
 use hush_core::{
     Action, CodeId, DirectionMatch, GroupId, GroupSource, Lifetime, OwnerMatch, PortRange, Priority, ProcessKey, ProcessMatcher, ProfileId,
@@ -225,7 +224,12 @@ pub fn Rules() -> Element {
 }
 
 #[component]
-fn Findings(findings: Vec<Finding>, rules: Vec<RuleRecord>, on_close: EventHandler<()>, on_delete: EventHandler<Vec<hush_core::RuleId>>) -> Element {
+fn Findings(
+    findings: Vec<Finding>,
+    rules: Vec<RuleRecord>,
+    on_close: EventHandler<()>,
+    on_delete: EventHandler<Vec<hush_core::RuleId>>,
+) -> Element {
     rsx! {
         div { class: "card",
             div { class: "row", b { class: "grow", "Tidy-up" } button { class: "btn", onclick: move |_| on_close.call(()), "Close" } }
@@ -249,7 +253,9 @@ fn Findings(findings: Vec<Finding>, rules: Vec<RuleRecord>, on_close: EventHandl
 fn process_text(p: &ProcessMatcher) -> String {
     match p {
         ProcessMatcher::Key(ProcessKey::Path(p)) => p.to_string(),
-        ProcessMatcher::Key(ProcessKey::Code(CodeId { team, signing_id })) => format!("{}/{}", team.as_deref().unwrap_or("apple"), signing_id),
+        ProcessMatcher::Key(ProcessKey::Code(CodeId { team, signing_id })) => {
+            format!("{}/{}", team.as_deref().unwrap_or("apple"), signing_id)
+        }
         _ => String::new(),
     }
 }
@@ -343,22 +349,42 @@ fn Editor(
         ProcessMatcher::Key(ProcessKey::Code(_)) => "code",
     });
     let mut ptext = use_signal(|| process_text(&r0.rule.process));
-    let mut pgroup = use_signal(|| if let ProcessMatcher::Group(g) = r0.rule.process { g.0 } else { app_groups.first().map_or(1, |g| g.group.id.0) });
-    let mut via = use_signal(|| match &r0.rule.via { Some(ProcessKey::Path(p)) => p.to_string(), _ => String::new() });
-    let mut owner = use_signal(|| match r0.rule.owner { OwnerMatch::Any => "any".to_string(), OwnerMatch::System => "system".into(), OwnerMatch::User(u) => u.to_string() });
+    let mut pgroup =
+        use_signal(|| if let ProcessMatcher::Group(g) = r0.rule.process { g.0 } else { app_groups.first().map_or(1, |g| g.group.id.0) });
+    let mut via = use_signal(|| match &r0.rule.via {
+        Some(ProcessKey::Path(p)) => p.to_string(),
+        _ => String::new(),
+    });
+    let mut owner = use_signal(|| match r0.rule.owner {
+        OwnerMatch::Any => "any".to_string(),
+        OwnerMatch::System => "system".into(),
+        OwnerMatch::User(u) => u.to_string(),
+    });
     let mut direction = use_signal(|| r0.rule.direction);
     let mut rkind = use_signal(|| remote_kind(&r0.rule.remote));
     let mut rvalues = use_signal(|| remote_values(&r0.rule.remote));
-    let mut ports = use_signal(|| if r0.rule.ports == PortRange::ANY { "any".to_string() } else if r0.rule.ports.first == r0.rule.ports.last { r0.rule.ports.first.to_string() } else { format!("{}-{}", r0.rule.ports.first, r0.rule.ports.last) });
+    let mut ports = use_signal(|| {
+        if r0.rule.ports == PortRange::ANY {
+            "any".to_string()
+        } else if r0.rule.ports.first == r0.rule.ports.last {
+            r0.rule.ports.first.to_string()
+        } else {
+            format!("{}-{}", r0.rule.ports.first, r0.rule.ports.last)
+        }
+    });
     let mut proto = use_signal(|| r0.rule.protocol.map_or("any".to_string(), |p| p.to_string()));
     let mut priority = use_signal(|| r0.rule.priority == Priority::High);
     let mut group = use_signal(|| r0.rule.group.map(|g| g.0));
     let mut profile = use_signal(|| r0.rule.profile.map(|p| p.0));
     let mut sound = use_signal(|| r0.meta.sound);
     let mut notes = use_signal(|| r0.meta.notes.clone());
-    let mut expiry_minutes = use_signal(|| match r0.meta.lifetime { Lifetime::Until(t) => (t.saturating_sub(now()) / 60).to_string(), _ => String::new() });
+    let mut expiry_minutes = use_signal(|| match r0.meta.lifetime {
+        Lifetime::Until(t) => (t.saturating_sub(now()) / 60).to_string(),
+        _ => String::new(),
+    });
     let mut error = use_signal(|| None::<String>);
 
+    let id = rule.rule.id;
     let save = move |_| {
         let mut rec = rule.clone();
         let result: Result<(), String> = (|| {
@@ -406,7 +432,6 @@ fn Editor(
             Err(e) => error.set(Some(e)),
         }
     };
-    let id = rule.rule.id;
     rsx! {
         div { class: "modal-bg",
             div { class: "modal",
@@ -529,8 +554,14 @@ mod tests {
         assert_eq!(parse_remote("hosts", "a.test, b.test").unwrap(), RemoteMatcher::Hosts(vec!["a.test".into(), "b.test".into()]));
         assert!(matches!(parse_remote("addresses", "10.0.0.0/8, 1.1.1.1-1.1.1.2").unwrap(), RemoteMatcher::Addresses(v) if v.len() == 3));
         assert!(parse_remote("addresses", "nope").is_err());
-        assert_eq!(parse_process("code", "T1/com.x", 0), ProcessMatcher::Key(ProcessKey::Code(CodeId { team: Some("T1".into()), signing_id: "com.x".into() })));
-        assert_eq!(parse_process("code", "apple/com.apple.Safari", 0), ProcessMatcher::Key(ProcessKey::Code(CodeId { team: None, signing_id: "com.apple.Safari".into() })));
+        assert_eq!(
+            parse_process("code", "T1/com.x", 0),
+            ProcessMatcher::Key(ProcessKey::Code(CodeId { team: Some("T1".into()), signing_id: "com.x".into() }))
+        );
+        assert_eq!(
+            parse_process("code", "apple/com.apple.Safari", 0),
+            ProcessMatcher::Key(ProcessKey::Code(CodeId { team: None, signing_id: "com.apple.Safari".into() }))
+        );
         assert_eq!(process_text(&parse_process("code", "T1/com.x", 0)), "T1/com.x");
     }
 
