@@ -130,6 +130,32 @@ pub fn parse(format: ListFormat, text: &str) -> Parsed {
                 p.networks.extend(nets);
             }
         }
+        ListFormat::Adblock => {
+            let mut allow = std::collections::HashSet::new();
+            for line in
+                text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('!') && !l.starts_with('[') && !l.starts_with('#'))
+            {
+                let (exception, rule) = match line.strip_prefix("@@") {
+                    Some(r) => (true, r),
+                    None => (false, line),
+                };
+                // Only whole-domain rules fit a firewall: `||domain^` with optional modifiers.
+                let Some(rest) = rule.strip_prefix("||") else { continue };
+                let Some((domain, tail)) = rest.split_once('^') else { continue };
+                if !(tail.is_empty() || tail.starts_with('$')) || tail.contains("badfilter") {
+                    continue;
+                }
+                match name::normalize(domain) {
+                    Ok(d) if exception => {
+                        allow.insert(d);
+                    }
+                    Ok(d) => p.domains.push(d),
+                    // Wildcards and paths are not domains; they are skipped, not errors.
+                    Err(_) => {}
+                }
+            }
+            p.domains.retain(|d| !allow.contains(d));
+        }
         ListFormat::Lsrules => match hush_core::lsrules::parse(text) {
             Ok(f) => {
                 p.domains = f.denied_domains.iter().filter_map(|d| name::normalize(d).ok()).collect();
@@ -331,6 +357,22 @@ pub fn catalog() -> Vec<BlocklistInfo> {
             "MIT (https://github.com/StevenBlack/hosts)",
         ),
         entry(
+            "AdGuard DNS filter",
+            "Advertising, tracking and analytics domains, as used by AdGuard DNS.",
+            "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
+            ListFormat::Adblock,
+            false,
+            "GPL-3.0 (https://github.com/AdguardTeam/AdGuardSDNSFilter)",
+        ),
+        entry(
+            "StevenBlack adult content",
+            "Pornography sites. Blocks whole domains for every app.",
+            "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts",
+            ListFormat::Hosts,
+            false,
+            "MIT (https://github.com/StevenBlack/hosts)",
+        ),
+        entry(
             "Phishing Army",
             "Phishing domains aggregated from community sources.",
             "https://phishing.army/download/phishing_army_blocklist.txt",
@@ -369,6 +411,27 @@ mod tests {
         let shown: Vec<String> = p.networks.iter().map(ToString::to_string).collect();
         assert_eq!(shown, ["1.10.16.0/20", "10.0.0.0/8", "192.168.1.1/32", "192.168.1.2/32"]);
         assert_eq!(p.invalid, 1);
+    }
+
+    #[test]
+    fn parses_adblock_lists() {
+        let text = "! Title: test\n[Adblock Plus 2.0]\n||ads.example.com^\n||tracker.test^$important\n||ok.example.com^\n@@||ok.example.com^\n||cdn.example.com/path^\n||*.wild.test^\n/regex/\n||x.test^$badfilter\nexample.org##.banner\n";
+        let p = parse(ListFormat::Adblock, text);
+        assert_eq!(p.domains, ["ads.example.com", "tracker.test"]);
+        assert_eq!(p.invalid, 0, "unsupported rule types are skipped, not errors");
+    }
+
+    /// Downloads and parses the adult-content and AdGuard lists. `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "needs network"]
+    fn real_catalog_lists_parse() {
+        for l in catalog().into_iter().filter(|l| l.name.starts_with("AdGuard") || l.name.contains("adult")) {
+            let Fetched::Updated { text, .. } = fetch(l.url.as_deref().unwrap(), None, None).unwrap() else { panic!() };
+            let p = parse(l.format, &text);
+            assert!(p.len() > 10_000, "{}: {} entries", l.name, p.len());
+            assert!(p.invalid < p.len() / 100, "{}: {} invalid of {}", l.name, p.invalid, p.len());
+            eprintln!("{}: {} entries, {} invalid", l.name, p.len(), p.invalid);
+        }
     }
 
     #[test]

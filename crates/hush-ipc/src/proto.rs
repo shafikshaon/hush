@@ -128,6 +128,8 @@ pub enum Request {
     Restore(String),
     /// Erase connection, DNS and traffic history.
     ClearHistory,
+    /// Ask the research assistant plugin (if any) about a connection.
+    Explain(u64),
 }
 
 /// Daemon answers.
@@ -177,7 +179,7 @@ pub enum Response {
     Inspection(Vec<RuleMatch>),
     /// See [`Request::TidyUp`].
     Findings(Vec<hush_core::tidy::Finding>),
-    /// Text: exported rules or a backup.
+    /// Text: exported rules, a backup, or an explanation.
     Text(String),
 }
 

@@ -53,6 +53,14 @@ void hush_ext_flow_stats(uint64_t flow_id, uint64_t bytes_in, uint64_t bytes_out
 /// A flow ended.
 void hush_ext_flow_closed(uint64_t flow_id, uint64_t bytes_in, uint64_t bytes_out);
 
+/// Delivers a DNS answer (always called exactly once per query, possibly from another thread).
+typedef void (*hush_dns_reply_fn)(void *ctx, const uint8_t *bytes, size_t len);
+/// Resolves one DNS query from the DNS proxy. `dest_host`/`dest_port` is where the app sent it.
+void hush_ext_dns_query(const uint8_t *query, size_t len, const char *dest_host, uint16_t dest_port,
+                        const uint8_t *app_token, size_t app_token_len, void *ctx, hush_dns_reply_fn reply);
+/// The system's split DNS: lines of "domain resolver-address", one per line.
+void hush_ext_dns_split(const char *spec);
+
 #ifdef __cplusplus
 }
 #endif

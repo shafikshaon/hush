@@ -172,6 +172,7 @@ pub fn is_mutating(r: &Request) -> bool {
             | Request::TidyUp
             | Request::ExportRules(_)
             | Request::Backup
+            | Request::Explain(_)
     )
 }
 
@@ -1029,6 +1030,8 @@ impl Daemon {
                 tryr!(self.store.clear_history());
                 (Response::Ok, Vec::new())
             }
+            // The research assistant is deferred: only the interface exists (hush-plugin-api).
+            Request::Explain(_) => (Response::Error("no research assistant is installed".into()), Vec::new()),
         }
     }
 

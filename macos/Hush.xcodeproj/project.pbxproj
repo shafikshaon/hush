@@ -29,6 +29,7 @@
 		212B52608375FFA13E6E28C2 /* HushExtension.systemextension in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 770DC6E5046BD1EB571C03FA /* HushExtension.systemextension */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		49616F7934DBD8A2A8BAB354 /* main.c in Sources */ = {isa = PBXBuildFile; fileRef = D9A38DF8724A2E42460F5A00 /* main.c */; };
 		51323B45AC127E7981DB2D0A /* FilterDataProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7AB6935BFB5E9603E1F3FE /* FilterDataProvider.swift */; };
+		69B8B4F6153104A2BDFA9DCC /* DNSProxyProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DE6AE042423CE5AF36D178E /* DNSProxyProvider.swift */; };
 		8BB61FBB011D9A204C753EC6 /* hush-cli in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 51528C7819888374FCB40687 /* hush-cli */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A5E29FCAE0CDA511088C6779 /* hushd in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 62B5E20898A7833FD16D939D /* hushd */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		BB6C6EE207B491027F010A43 /* main.c in Sources */ = {isa = PBXBuildFile; fileRef = FBB385B07683A2EF318CCCA2 /* main.c */; };
@@ -112,17 +113,6 @@
 		92B4EF92CBFB9C9866524A01 /* Embed Dependencies */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = Contents/Helpers;
-			dstSubfolderSpec = 1;
-			files = (
-				8BB61FBB011D9A204C753EC6 /* hush-cli in Embed Dependencies */,
-			);
-			name = "Embed Dependencies";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		E556C102FFDB80BB9DF99EC9 /* Embed Dependencies */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
 			dstPath = "";
 			dstSubfolderSpec = 6;
 			files = (
@@ -131,10 +121,22 @@
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E556C102FFDB80BB9DF99EC9 /* Embed Dependencies */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
+			files = (
+				8BB61FBB011D9A204C753EC6 /* hush-cli in Embed Dependencies */,
+			);
+			name = "Embed Dependencies";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		141D2973DEC74DFF9320709A /* main.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = main.c; sourceTree = "<group>"; };
+		3DE6AE042423CE5AF36D178E /* DNSProxyProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DNSProxyProvider.swift; sourceTree = "<group>"; };
 		405236C85A86B23BA1EA7569 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		4069A2EEE4401665A904BD82 /* Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Bridging-Header.h"; sourceTree = "<group>"; };
 		51528C7819888374FCB40687 /* hush-cli */ = {isa = PBXFileReference; includeInIndex = 0; path = "hush-cli"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -174,6 +176,7 @@
 			isa = PBXGroup;
 			children = (
 				4069A2EEE4401665A904BD82 /* Bridging-Header.h */,
+				3DE6AE042423CE5AF36D178E /* DNSProxyProvider.swift */,
 				CCEC6330A6612A4F028BD038 /* Extension.entitlements */,
 				AE7AB6935BFB5E9603E1F3FE /* FilterDataProvider.swift */,
 				A0B357BC839D7C54792F6EEF /* Info.plist */,
@@ -402,6 +405,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				69B8B4F6153104A2BDFA9DCC /* DNSProxyProvider.swift in Sources */,
 				51323B45AC127E7981DB2D0A /* FilterDataProvider.swift in Sources */,
 				09F2AE8366BEAA9DFD5EBD56 /* main.swift in Sources */,
 			);

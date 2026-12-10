@@ -122,6 +122,7 @@ pub fn Settings() -> Element {
                 span { class: "muted", {match &g.group.members {
                     GroupMembers::System => "all system processes".to_string(),
                     GroupMembers::PathPrefix(p) => format!("everything under {p}"),
+                    GroupMembers::PathContains(p) => format!("everything in …{p}…"),
                     GroupMembers::Keys(k) => format!("{} programs", k.len()),
                 }} }
                 if !g.builtin { button { class: "btn tiny", onclick: { let call = call.clone(); move |_| call(Request::DeleteAppGroup(g.group.id)) }, "Delete" } }

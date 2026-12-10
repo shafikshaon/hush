@@ -730,11 +730,13 @@ pub fn ensure_builtin_groups(store: &Store) -> Result<()> {
     let existing = store.app_groups()?;
     let builtin = [
         (1, "System processes", hush_core::GroupMembers::System),
-        (2, "Simulator", hush_core::GroupMembers::PathPrefix("/Library/Developer/CoreSimulator/".into())),
+        (2, "Simulator", hush_core::GroupMembers::PathContains("/Library/Developer/CoreSimulator/".into())),
     ];
     for (id, name, members) in builtin {
-        if !existing.iter().any(|g| g.group.id.0 == id) {
-            store.put_app_group(&mut AppGroupInfo { group: AppGroup { id: GroupId(id), members }, name: name.into(), builtin: true })?;
+        // Built-in definitions are refreshed on every start so fixes reach existing installs.
+        let want = AppGroupInfo { group: AppGroup { id: GroupId(id), members }, name: name.into(), builtin: true };
+        if existing.iter().find(|g| g.group.id.0 == id) != Some(&want) {
+            store.put_app_group(&mut want.clone())?;
         }
     }
     Ok(())

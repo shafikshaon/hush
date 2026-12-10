@@ -181,6 +181,8 @@ pub enum ListFormat {
     Addresses,
     /// `.lsrules` JSON with `denied-remote-*` keys.
     Lsrules,
+    /// Adblock/AdGuard DNS syntax: `||domain^` blocks, `@@||domain^` exceptions, `!` comments.
+    Adblock,
 }
 
 /// A blocklist source and its state.
@@ -282,6 +284,37 @@ impl Resolver {
         let quad9 = ips(&["9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9"]);
         let cloudflare = ips(&["1.1.1.1", "1.0.0.1", "2606:4700:4700::1111", "2606:4700:4700::1001"]);
         let mullvad = ips(&["194.242.2.2", "2a07:e340::2"]);
+        // https://adguard-dns.io/en/public-dns.html
+        let adguard = ips(&["94.140.14.14", "94.140.15.15", "2a10:50c0::ad1:ff", "2a10:50c0::ad2:ff"]);
+        let adguard_family = ips(&["94.140.14.15", "94.140.15.16", "2a10:50c0::bad1:ff", "2a10:50c0::bad2:ff"]);
+        let each = |name: &str, addresses: &Vec<std::net::IpAddr>, host: &str| {
+            vec![
+                Resolver {
+                    name: format!("{name} (DoH)"),
+                    protocol: DnsProtocol::Https,
+                    addresses: addresses.clone(),
+                    server_name: host.into(),
+                    port: 443,
+                    path: "/dns-query".into(),
+                },
+                Resolver {
+                    name: format!("{name} (DoT)"),
+                    protocol: DnsProtocol::Tls,
+                    addresses: addresses.clone(),
+                    server_name: host.into(),
+                    port: 853,
+                    path: String::new(),
+                },
+                Resolver {
+                    name: format!("{name} (DoQ)"),
+                    protocol: DnsProtocol::Quic,
+                    addresses: addresses.clone(),
+                    server_name: host.into(),
+                    port: 853,
+                    path: String::new(),
+                },
+            ]
+        };
         vec![
             Resolver {
                 name: "Quad9 (DoH)".into(),
@@ -332,6 +365,10 @@ impl Resolver {
                 path: "/dns-query".into(),
             },
         ]
+        .into_iter()
+        .chain(each("AdGuard: blocks ads", &adguard, "dns.adguard-dns.com"))
+        .chain(each("AdGuard Family: blocks ads and adult content", &adguard_family, "family.adguard-dns.com"))
+        .collect()
     }
 }
 

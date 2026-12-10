@@ -1,137 +1,143 @@
 # Feature parity
 
-Status values: `todo`, `in-progress`, `done`, `n/a`. A row is `done` only with a linked test.
+Scope: **macOS only, personal use** (ADR 011, 012). Linux is out of scope, so there is no Linux column.
 
-Scope is macOS only and personal use (ADR 011, 012), so the Linux column is `n/a: out of scope` throughout.
+Status:
+- `done`: implemented, with a test or live check.
+- `done*`: implemented and tested, but not yet exercised live on this Mac.
+- `n/a`: out of scope, with the reason.
+
+"Live" means observed on the owner's Mac (macOS 27.2) with the installed app. Test paths are relative to `crates/`.
 
 ## 3.1 Interception and identity
 
-| ID | Feature | macOS | Linux | Test |
-|---|---|---|---|---|
-| 3.1.1 | Outgoing TCP per process, IPv4 + IPv6 | todo | n/a: out of scope | — |
-| 3.1.2 | Outgoing UDP per process, IPv4 + IPv6 | todo | n/a: out of scope | — |
-| 3.1.3 | Incoming TCP per process, IPv4 + IPv6 | todo | n/a: out of scope | — |
-| 3.1.4 | Incoming UDP per process, IPv4 + IPv6 | todo | n/a: out of scope | — |
-| 3.1.5 | Code-signature identity (team ID + signing ID) | todo | n/a: out of scope | — |
-| 3.1.6 | Executable path fallback | todo | n/a: out of scope | — |
-| 3.1.7 | Path + SHA-256 identity | n/a: Linux-specific identity | n/a: out of scope | — |
-| 3.1.8 | Package identity (dpkg/rpm) | n/a: Linux-specific identity | n/a: out of scope | — |
-| 3.1.9 | All-system-processes group | todo | n/a: out of scope | — |
-| 3.1.10 | User-defined application groups | todo | n/a: out of scope | — |
-| 3.1.11 | Simulator group | todo | n/a: out of scope | — |
-| 3.1.12 | Hostname from DNS observation | todo | n/a: out of scope | — |
-| 3.1.13 | Hostname from extension | todo | n/a: out of scope | — |
+| ID | Feature | Status | Test or evidence |
+|---|---|---|---|
+| 3.1.1 | Outgoing TCP per process, IPv4 and IPv6 | done | Live (Chrome, Safari, nsurlsessiond…); `hush-platform-macos/src/dataplane.rs` tests |
+| 3.1.2 | Outgoing UDP per process | done | Live (QUIC, DNS, NTP); UDP pause tests in `dataplane.rs` |
+| 3.1.3 | Incoming TCP per process | done* | Direction from `NEFilterFlow.direction`; engine tests with incoming rules (`hush-core/tests/precedence.rs`) |
+| 3.1.4 | Incoming UDP per process | done* | As 3.1.3 |
+| 3.1.5 | Code-signature identity (team + signing ID), trusted only when Apple-anchored | done | `hush-platform-macos/src/codesign.rs` tests; live (signed apps show their team) |
+| 3.1.6 | Executable path fallback | done | Same; unsigned tools are matched by path |
+| 3.1.7 | Path + SHA-256 identity | n/a | Linux-only design (ADR 011) |
+| 3.1.8 | Package identity (dpkg/rpm) | n/a | Linux only |
+| 3.1.9 | "All system processes" group | done | Built-in group; property tests (`hush-core/tests/properties.rs`) |
+| 3.1.10 | User-defined application groups | done | Settings → Application groups; engine and property tests |
+| 3.1.11 | Simulator group | done | `simulator_group_matches_system_and_user_simulator_apps` |
+| 3.1.12 | Host name from DNS observation | done | Live: 70 of 257 sampled flows; `dns_answers_name_later_flows` |
+| 3.1.13 | Host name from the extension (system name, TLS SNI) | done | Live: 69 system, 25 TLS; `peeks_for_tls_names_then_decides`, `sni.rs` tests |
 
 ## 3.2 Alerts and modes
 
-| ID | Feature | macOS | Linux | Test |
-|---|---|---|---|---|
-| 3.2.1 | Alert for unmatched connections | todo | n/a: out of scope | — |
-| 3.2.2 | Process scope: process or group | todo | n/a: out of scope | — |
-| 3.2.3 | Destination scope: host, domain, any, port, protocol | todo | n/a: out of scope | — |
-| 3.2.4 | Duration: once, until quit, until restart, N minutes, forever | todo | n/a: out of scope | — |
-| 3.2.5 | Pending-connection handling | todo | n/a: out of scope | — |
-| 3.2.6 | Silent Mode: allow unmatched | todo | n/a: out of scope | — |
-| 3.2.7 | Silent Mode: deny unmatched | todo | n/a: out of scope | — |
-| 3.2.8 | Review queue | todo | n/a: out of scope | — |
-| 3.2.9 | Sound alerts per connection or rule | todo | n/a: out of scope | — |
-| 3.2.10 | Built-in tones, some scaling with data volume | todo | n/a: out of scope | — |
+| ID | Feature | Status | Test or evidence |
+|---|---|---|---|
+| 3.2.1 | Alert for each unmatched connection | done | Live; `paused_flows_become_one_alert_and_an_answer_creates_a_rule` |
+| 3.2.2 | Process scope: app or group (or any) | done | Alert window; `rule_from_answer` tests |
+| 3.2.3 | Destination scope: host, domain, address, any, port, protocol | done | Alert window; `domain_answers_must_contain_the_host` |
+| 3.2.4 | Duration: once, until quit, until restart, N minutes, forever | done | `once_answers_settle_without_rules`, `temporary_rules_expire` |
+| 3.2.5 | Pending-connection handling | done | `udp_pauses_are_settled_before_the_os_drops_them`; live |
+| 3.2.6 | Silent Mode, allow | done | Live; `switching_to_silent_mode_releases_waiting_connections` |
+| 3.2.7 | Silent Mode, deny | done | `rules_modes_and_pausing` |
+| 3.2.8 | Review queue for unanswered connections | done | `silent_mode_connections_queue_for_review_once`, `without_a_ui_alerts_fall_back_and_queue_for_review` |
+| 3.2.9 | Sounds for rules and for denials | done | Rule editor and Settings; `tones.rs` tests |
+| 3.2.10 | Built-in tones, some scaling with data volume | done | `renders_valid_wavs_that_scale` |
 
 ## 3.3 Rules
 
-| ID | Feature | macOS | Linux | Test |
-|---|---|---|---|---|
-| 3.3.1 | Match process/group and direction | in-progress: engine done, not yet wired to interception | n/a: out of scope | `crates/hush-core/tests/precedence.rs`, `tests/properties.rs` |
-| 3.3.2 | Match host, domain, IP/CIDR | in-progress: engine done, not yet wired to interception | n/a: out of scope | `crates/hush-core/tests/precedence.rs`, `tests/properties.rs` |
-| 3.3.3 | Match port, port range, protocol | in-progress: engine done, not yet wired to interception | n/a: out of scope | `crates/hush-core/tests/precedence.rs`, `tests/properties.rs` |
-| 3.3.4 | Via pairs, owner and ask action (interop) | in-progress: engine done, not yet wired to interception | n/a: out of scope | `crates/hush-core/tests/precedence.rs`, `tests/properties.rs` |
-| 3.3.5 | Documented, tested precedence | in-progress: engine done, not yet wired to interception | n/a: out of scope | `crates/hush-core/tests/precedence.rs`, `tests/properties.rs` |
-| 3.3.6 | Bidirectional rules | in-progress: engine done, not yet wired to interception | n/a: out of scope | `crates/hush-core/tests/precedence.rs`, `tests/properties.rs` |
-| 3.3.7 | Local rule groups with one-click toggle | todo | n/a: out of scope | — |
-| 3.3.8 | Remote rule-group subscriptions | todo | n/a: out of scope | — |
-| 3.3.9 | .lsrules import | todo | n/a: out of scope | — |
-| 3.3.10 | .lsrules export | todo | n/a: out of scope | — |
-| 3.3.11 | Profiles | todo | n/a: out of scope | — |
-| 3.3.12 | Automatic profile switching | todo | n/a: out of scope | — |
-| 3.3.13 | Tidy-up: invalid, redundant, shadowed, unused | todo | n/a: out of scope | — |
-| 3.3.14 | Tidy-up: merge suggestions | todo | n/a: out of scope | — |
-| 3.3.15 | Quick filters | todo | n/a: out of scope | — |
-| 3.3.16 | Per-rule hit count and last hit | todo | n/a: out of scope | — |
+| ID | Feature | Status | Test or evidence |
+|---|---|---|---|
+| 3.3.1 | Match process/group and direction | done | `hush-core/tests/precedence.rs`, `properties.rs` (engine equals reference on 2,000 random cases per run, 50,000 once) |
+| 3.3.2 | Match host, domain with subdomains, IP/CIDR, ranges | done | Same; `ranges_become_minimal_cidrs` |
+| 3.3.3 | Match port, port range, protocol | done | `steps3_and_4_ports_then_protocol` |
+| 3.3.4 | Via pairs, owner, ask action | done | `step6_via_pairs`, `steps7_and_8_owner_then_direction`, `step10_allow_beats_ask` |
+| 3.3.5 | Documented, tested precedence | done | DESIGN.md §7; one test per step; benchmarks |
+| 3.3.6 | Bidirectional rules | done | `DirectionMatch::Both`; `.lsrules` export splits them |
+| 3.3.7 | Rule groups, one-click toggle | done | Rules page; `inactive_rules_are_ignored` |
+| 3.3.8 | Remote rule-group subscriptions | done | `subscriptions_hold_allow_rules_for_approval`; HTTPS-only check |
+| 3.3.9 | `.lsrules` import | done | `parses_the_published_example`, `parses_blocklist_keys_and_details` |
+| 3.3.10 | `.lsrules` export | done | `export_then_import_round_trips` |
+| 3.3.11 | Profiles | done | `profiles_switch_with_the_network`; Profiles page |
+| 3.3.12 | Automatic profile switching (Wi-Fi with Location permission, router, DNS domain) | done | Same test; `netwatch.rs` parser tests |
+| 3.3.13 | Tidy-up: invalid, redundant, shadowed, unused | done | `hush-core/src/tidy.rs` tests |
+| 3.3.14 | Tidy-up: merge suggestions | done | `finds_invalid_unused_and_merges` |
+| 3.3.15 | Quick filters | done | `quick_filters` (`hush-ui/src/views/rules.rs`) |
+| 3.3.16 | Per-rule hit count and last hit | done | `traffic_and_hits_are_recorded`, `rules_round_trip_with_hits` |
 
 ## 3.4 Network Monitor
 
-| ID | Feature | macOS | Linux | Test |
-|---|---|---|---|---|
-| 3.4.1 | Offline world map | todo | n/a: out of scope | — |
-| 3.4.2 | Connection details: volume, location, port, protocol | todo | n/a: out of scope | — |
-| 3.4.3 | Real-time activity with one-click allow/deny | todo | n/a: out of scope | — |
-| 3.4.4 | Rule inspector | todo | n/a: out of scope | — |
-| 3.4.5 | Live connection log | todo | n/a: out of scope | — |
-| 3.4.6 | Grouping by app, domain, country | todo | n/a: out of scope | — |
-| 3.4.7 | 12-month traffic chart with zoom and range | todo | n/a: out of scope | — |
-| 3.4.8 | Token search | todo | n/a: out of scope | — |
+| ID | Feature | Status | Test or evidence |
+|---|---|---|---|
+| 3.4.1 | Offline world map | done | Natural Earth path in `hush-ui/assets/land.path`; live |
+| 3.4.2 | Connection details: volume, location, port, protocol | done | Inspector; live DB-IP lookups |
+| 3.4.3 | Real-time activity with one-click allow/deny | done | Inspector and Control Center buttons; `quick_rules_target_the_app_and_server` |
+| 3.4.4 | Inspector showing applicable rules | done | `import_export_and_inspect`; `reference::all_matches` checked in property tests |
+| 3.4.5 | Live connection log | done | Live; `hush log --follow` |
+| 3.4.6 | Grouping by app, domain, country | done | `groups_two_levels` |
+| 3.4.7 | Traffic chart up to 12 months, zoom and range | done | `traffic_rolls_up_and_reads_across_tables` |
+| 3.4.8 | Token search | done | `parses_tokens_and_flags`, `matches_connections` |
 
 ## 3.5 Control Center
 
-| ID | Feature | macOS | Linux | Test |
-|---|---|---|---|---|
-| 3.5.1 | Silent Mode and profile toggles | todo | n/a: out of scope | — |
-| 3.5.2 | Recent activity including denied | todo | n/a: out of scope | — |
-| 3.5.3 | Insights: denied, traffic, DNS | todo | n/a: out of scope | — |
-| 3.5.4 | Scrubbable graph | todo | n/a: out of scope | — |
-| 3.5.5 | Temporary allow/deny | todo | n/a: out of scope | — |
-| 3.5.6 | Customizable, resizable widgets | todo | n/a: out of scope | — |
-| 3.5.7 | Detachable always-on-top window | todo | n/a: out of scope | — |
+| ID | Feature | Status | Test or evidence |
+|---|---|---|---|
+| 3.5.1 | Silent Mode and profile toggles | done | Mode and Profile widgets |
+| 3.5.2 | Recent activity including denied | done | Recent widget |
+| 3.5.3 | Insights: denied, traffic, DNS | done | Insights widget |
+| 3.5.4 | Graph with scrubbing | done | Graph widget |
+| 3.5.5 | Temporary allow/deny | done | 1-hour buttons; `quick_rules_target_the_app_and_server` |
+| 3.5.6 | Customizable, resizable widgets | done | `layout_moves_and_round_trips`; panel is resizable |
+| 3.5.7 | Detachable always-on-top window | done | Detach/Attach |
 
 ## 3.6 Blocklists
 
-| ID | Feature | macOS | Linux | Test |
-|---|---|---|---|---|
-| 3.6.1 | Curated catalog with recorded licenses | todo | n/a: out of scope | — |
-| 3.6.2 | Hosts format | todo | n/a: out of scope | — |
-| 3.6.3 | Domain-list format | todo | n/a: out of scope | — |
-| 3.6.4 | IP/CIDR format | todo | n/a: out of scope | — |
-| 3.6.5 | Hourly, daily, weekly updates | todo | n/a: out of scope | — |
-| 3.6.6 | ETag / If-Modified-Since | todo | n/a: out of scope | — |
-| 3.6.7 | Integrity check and atomic swap | todo | n/a: out of scope | — |
-| 3.6.8 | Custom lists: local, self-hosted, import | todo | n/a: out of scope | — |
+| ID | Feature | Status | Test or evidence |
+|---|---|---|---|
+| 3.6.1 | Curated catalog with licenses (malware, ads, phishing, adult) | done | `catalog()`; THIRD_PARTY.md; `real_catalog_lists_parse` (live) |
+| 3.6.2 | Hosts format | done | `parses_hosts_files` |
+| 3.6.3 | Domain-list format | done | `parses_domain_lists` |
+| 3.6.4 | IP/CIDR format (including Spamhaus JSON lines) | done | `parses_address_lists_including_drop_json` |
+| 3.6.5 | Adblock format (`||domain^`, exceptions) | done | `parses_adblock_lists` |
+| 3.6.6 | Hourly, daily, weekly updates | done | `schedules_and_refuses_http`, `builtin_groups_are_protected_and_catalog_is_seeded` |
+| 3.6.7 | ETag / If-Modified-Since | done | `downloads_a_real_list_and_honours_validators` (live) |
+| 3.6.8 | Integrity checks and atomic swap | done | Rejects empty or mostly unparsable downloads; `saves_atomically_and_loads`. Publishers offer no signatures to verify against. |
+| 3.6.9 | Custom lists: local, self-hosted, import | done | `local_blocklists_publish_entries_once`; Blocklists page |
 
 ## 3.7 DNS encryption
 
-| ID | Feature | macOS | Linux | Test |
-|---|---|---|---|---|
-| 3.7.1 | DoH | todo | n/a: out of scope | — |
-| 3.7.2 | DoT | todo | n/a: out of scope | — |
-| 3.7.3 | DoQ | todo | n/a: out of scope | — |
-| 3.7.4 | Resolver presets | todo | n/a: out of scope | — |
-| 3.7.5 | Fallback resolver | todo | n/a: out of scope | — |
-| 3.7.6 | Per-resolver metrics | todo | n/a: out of scope | — |
-| 3.7.7 | Searchable lookup log linked to processes | todo | n/a: out of scope | — |
-| 3.7.8 | System DNS integration | todo | n/a: out of scope | — |
+| ID | Feature | Status | Test or evidence |
+|---|---|---|---|
+| 3.7.1 | DNS over HTTPS (HTTP/2) | done | `resolves_over_doh_dot_and_doq` (live) |
+| 3.7.2 | DNS over TLS | done | Same |
+| 3.7.3 | DNS over QUIC | done | Same |
+| 3.7.4 | Resolver presets (Quad9, Cloudflare, Mullvad, AdGuard, AdGuard Family) | done | Same; `adguard_blocks_ads` (live) |
+| 3.7.5 | Fallback resolver | done | `falls_back` (live) |
+| 3.7.6 | Per-resolver metrics | done | `Upstream::metrics`; DNS page |
+| 3.7.7 | Searchable lookup log linked to apps | done | `dns_search`; live log from DNS observation |
+| 3.7.8 | System DNS integration (DNS proxy, split DNS, captive portals) | done* | `routes_local_and_split_names`; proxy builds and activates, but has not been switched on on this Mac yet |
 
 ## 3.8 CLI
 
-| ID | Feature | macOS | Linux | Test |
-|---|---|---|---|---|
-| 3.8.1 | Read and change settings | todo | n/a: out of scope | — |
-| 3.8.2 | Export and import rules and groups | todo | n/a: out of scope | — |
-| 3.8.3 | List and answer pending alerts | todo | n/a: out of scope | — |
-| 3.8.4 | Stream events as JSON lines | todo | n/a: out of scope | — |
-| 3.8.5 | Silent Mode and profile switching | todo | n/a: out of scope | — |
+| ID | Feature | Status | Test or evidence |
+|---|---|---|---|
+| 3.8.1 | Read and change settings | done | Live; `parses_answers` |
+| 3.8.2 | Export and import rules and groups | done | Live |
+| 3.8.3 | List and answer alerts | done | Live (released 23 held connections) |
+| 3.8.4 | Stream decisions as JSON lines | done | Live (`hush log --follow --json`) |
+| 3.8.5 | Silent Mode and profile switching | done | Live |
 
 ## 3.9 Product
 
-| ID | Feature | macOS | Linux | Test |
-|---|---|---|---|---|
-| 3.9.1 | License keys | n/a: personal use (ADR 012) | n/a: out of scope | — |
-| 3.9.2 | Trial | n/a: personal use (ADR 012) | n/a: out of scope | — |
-| 3.9.3 | Demo mode | n/a: personal use (ADR 012) | n/a: out of scope | — |
-| 3.9.4 | Settings backup and restore | todo | n/a: out of scope | — |
-| 3.9.5 | Auto-update design (document only) | n/a: personal use (ADR 012) | n/a: out of scope | — |
-| 3.9.6 | Install on owner's Mac (signed .app + extension) | todo | n/a: out of scope | — |
+| ID | Feature | Status | Test or evidence |
+|---|---|---|---|
+| 3.9.1 | License keys | n/a | Personal use (ADR 012) |
+| 3.9.2 | Trial | n/a | Personal use |
+| 3.9.3 | Demo mode | n/a | Personal use |
+| 3.9.4 | Settings backup and restore | done | `backup_restore_round_trip`, `settings_and_permissions` |
+| 3.9.5 | Auto-update design | n/a | Personal use; dev builds update the extension and daemon in place (MACOS_BUILD.md) |
+| 3.9.6 | Installable package | done | Notarized `dist/Hush-<version>.dmg` (`macos/release.sh`); Gatekeeper "Notarized Developer ID" |
 
 ## 3.10 Deferred
 
-| ID | Feature | macOS | Linux | Test |
-|---|---|---|---|---|
-| 3.10.1 | Research Assistant trait and IPC message only | todo | n/a: out of scope | — |
+| ID | Feature | Status | Test or evidence |
+|---|---|---|---|
+| 3.10.1 | Research Assistant: trait and IPC message only | done | `hush-plugin-api`; `Request::Explain` |

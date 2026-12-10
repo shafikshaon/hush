@@ -12,6 +12,7 @@ fn format_name(f: ListFormat) -> &'static str {
         ListFormat::Domains => "domain list",
         ListFormat::Addresses => "address list",
         ListFormat::Lsrules => ".lsrules",
+        ListFormat::Adblock => "adblock list",
     }
 }
 
@@ -92,11 +93,12 @@ pub fn Blocklists() -> Element {
             label { "URL" }
             input { r#type: "text", placeholder: "https://… (leave empty for a list you type yourself)", value: "{url}", oninput: move |e| url.set(e.value()) }
             label { "Format" }
-            select { onchange: move |e| format.set(match e.value().as_str() { "hosts" => ListFormat::Hosts, "addresses" => ListFormat::Addresses, "lsrules" => ListFormat::Lsrules, _ => ListFormat::Domains }),
+            select { onchange: move |e| format.set(match e.value().as_str() { "hosts" => ListFormat::Hosts, "addresses" => ListFormat::Addresses, "lsrules" => ListFormat::Lsrules, "adblock" => ListFormat::Adblock, _ => ListFormat::Domains }),
                 option { value: "domains", "Domains, one per line" }
                 option { value: "hosts", "Hosts file" }
                 option { value: "addresses", "Addresses or networks" }
                 option { value: "lsrules", ".lsrules (denied-remote-* keys)" }
+                option { value: "adblock", "Adblock / AdGuard DNS (||domain^)" }
             }
             label { "Update" }
             select { onchange: move |e| interval.set(match e.value().as_str() { "hourly" => UpdateInterval::Hourly, "weekly" => UpdateInterval::Weekly, "manual" => UpdateInterval::Manual, _ => UpdateInterval::Daily }),

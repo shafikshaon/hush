@@ -62,6 +62,7 @@ fn groups(apps: &[ProcessIdentity]) -> Vec<AppGroup> {
         AppGroup { id: GroupId(0), members: GroupMembers::System },
         AppGroup { id: GroupId(1), members: GroupMembers::Keys(vec![key(&apps[0]), key(&apps[1])]) },
         AppGroup { id: GroupId(2), members: GroupMembers::PathPrefix("/Applications/".into()) },
+        AppGroup { id: GroupId(3), members: GroupMembers::PathContains(".app/".into()) },
     ]
 }
 

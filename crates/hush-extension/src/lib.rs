@@ -39,6 +39,9 @@ pub type LogFn = extern "C" fn(i32, *const c_char);
 
 struct Ext {
     dp: Mutex<DataPlane>,
+    dns: std::sync::RwLock<Option<std::sync::Arc<hush_dns::DnsEngine>>>,
+    split: Mutex<Vec<hush_dns::SplitDomain>>,
+    runtime: tokio::runtime::Runtime,
     /// Flows waiting for their first outbound bytes.
     peeking: Mutex<HashMap<u64, FlowInfo>>,
     identities: Mutex<HashMap<(u32, u32), FlowProcess>>,
@@ -62,6 +65,25 @@ fn log(level: i32, msg: &str) {
 }
 
 impl Ext {
+    /// Rebuilds the DNS engine from the latest settings.
+    fn rebuild_dns(&self) {
+        let settings = self.dp.lock().ok().and_then(|dp| dp.dns_settings().cloned());
+        let engine = settings.filter(|s| s.enabled).map(|s| {
+            let mut e = hush_dns::DnsEngine::new(s);
+            if let Ok(split) = self.split.lock() {
+                e.set_split(split.clone());
+            }
+            std::sync::Arc::new(e)
+        });
+        if let Ok(mut slot) = self.dns.write() {
+            // Keep the existing engine (and its connections and metrics) if nothing changed.
+            let same = matches!((&*slot, &engine), (Some(a), Some(b)) if a.settings() == b.settings());
+            if !same {
+                *slot = engine;
+            }
+        }
+    }
+
     fn flush(&self, dp: &mut DataPlane) {
         for m in dp.outbox.drain(..) {
             let _ = self.to_daemon.send(m);
@@ -214,10 +236,14 @@ fn serve(s: UnixStream) -> Result<(), hush_ipc::IpcError> {
     }
     loop {
         let msg: DaemonToExt = hush_ipc::codec::read_frame(&mut r)?;
+        let dns_update = matches!(msg, DaemonToExt::Dns(_));
         let resumes = match ext.dp.lock() {
             Ok(mut dp) => dp.handle(msg),
             Err(_) => Vec::new(),
         };
+        if dns_update {
+            ext.rebuild_dns();
+        }
         ext.resume_all(resumes);
     }
 }
@@ -247,6 +273,11 @@ fn ticker() {
             loop {
                 std::thread::sleep(Duration::from_secs(1));
                 let Some(ext) = EXT.get() else { continue };
+                if now().is_multiple_of(10)
+                    && let Some(engine) = ext.dns.read().ok().and_then(|d| d.clone())
+                {
+                    let _ = ext.to_daemon.send(ExtToDaemon::ResolverMetrics(engine.metrics()));
+                }
                 let resumes = match ext.dp.lock() {
                     Ok(mut dp) => {
                         let r = dp.tick(now());
@@ -271,8 +302,14 @@ pub unsafe extern "C" fn hush_ext_start(socket_path: *const c_char, resume: Resu
         // SAFETY: forwarded from the caller's contract.
         let Some(path) = (unsafe { opt_str(socket_path) }) else { return };
         let (tx, rx) = mpsc::channel();
+        let Ok(runtime) = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("hush-dns").enable_all().build() else {
+            return;
+        };
         let ext = Ext {
             dp: Mutex::new(DataPlane::new(true)),
+            dns: std::sync::RwLock::new(None),
+            split: Mutex::new(Vec::new()),
+            runtime,
             peeking: Mutex::new(HashMap::new()),
             identities: Mutex::new(HashMap::new()),
             to_daemon: tx,
@@ -424,6 +461,106 @@ pub extern "C" fn hush_ext_flow_closed(flow_id: u64, bytes_in: u64, bytes_out: u
             }
         }
     });
+}
+
+/// Reply callback type for DNS answers.
+pub type DnsReplyFn = extern "C" fn(*mut std::ffi::c_void, *const u8, usize);
+
+/// Carries the Swift context pointer to another thread. Swift guarantees the
+/// pointer stays valid until the reply is delivered.
+struct ReplyCtx(*mut std::ffi::c_void);
+// SAFETY: the pointer is only passed back to Swift's reply callback, once.
+unsafe impl Send for ReplyCtx {}
+
+/// Resolves one DNS query and replies through `reply` exactly once.
+///
+/// # Safety
+/// `query` must point to `len` bytes; strings and tokens must be valid for this call;
+/// `ctx` must stay valid until `reply` is called.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hush_ext_dns_query(
+    query: *const u8,
+    len: usize,
+    dest_host: *const c_char,
+    dest_port: u16,
+    app_token: *const u8,
+    app_token_len: usize,
+    ctx: *mut std::ffi::c_void,
+    reply: DnsReplyFn,
+) {
+    // SAFETY: caller guarantees the buffers for this call.
+    let (q, dest, token) = unsafe { (bytes(query, len).to_vec(), opt_str(dest_host), bytes(app_token, app_token_len).to_vec()) };
+    let ctx = ReplyCtx(ctx);
+    let answer_with = move |ctx: ReplyCtx, a: &[u8]| reply(ctx.0, a.as_ptr(), a.len());
+    let Some(ext) = EXT.get() else {
+        answer_with(ctx, &hush_dns::servfail(&q));
+        return;
+    };
+    let original = dest.and_then(|h| h.parse::<IpAddr>().ok()).map(|ip| SocketAddr::new(ip, if dest_port == 0 { 53 } else { dest_port }));
+    let app = guarded(None, || ext.identity(&token)).map(|p| p.identity.path.rsplit('/').next().unwrap_or("").to_owned());
+    let engine = ext.dns.read().ok().and_then(|d| d.clone());
+    ext.runtime.spawn(async move {
+        let result = match &engine {
+            Some(e) => e.resolve(&q, original).await,
+            // Encrypted DNS is off (or not configured yet): pass the query through unchanged.
+            None => match original {
+                Some(o) => hush_dns::plain_udp(&q, o).await.map(|a| hush_dns::Answered { answer: a, via: "Network".into(), millis: 0 }),
+                None => Err(hush_dns::DnsError::Exhausted),
+            },
+        };
+        match result {
+            Ok(a) => {
+                answer_with(ctx, &a.answer);
+                let Some(ext) = EXT.get() else { return };
+                let t = now();
+                let parsed = ext.dp.lock().ok().and_then(|mut dp| dp.observe_dns_response(&a.answer, t));
+                if let Some(p) = parsed {
+                    let _ = ext.to_daemon.send(ExtToDaemon::Dns(DnsRecord {
+                        ts: t,
+                        app,
+                        name: p.name,
+                        qtype: p.qtype,
+                        rcode: p.rcode,
+                        answers: p.addresses.iter().map(|x| x.0).collect(),
+                        resolver: a.via,
+                        millis: a.millis,
+                    }));
+                }
+            }
+            Err(e) => {
+                log(1, &format!("dns: {e}"));
+                answer_with(ctx, &hush_dns::servfail(&q));
+            }
+        }
+    });
+}
+
+/// Sets the system's split DNS (VPN and company domains).
+///
+/// # Safety
+/// `spec` must be a valid C string or NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hush_ext_dns_split(spec: *const c_char) {
+    // SAFETY: caller guarantees a valid C string.
+    let Some(text) = (unsafe { opt_str(spec) }) else { return };
+    let split: Vec<hush_dns::SplitDomain> = text
+        .lines()
+        .filter_map(|l| {
+            let (d, a) = l.trim().split_once(' ')?;
+            let domain = hush_core::name::normalize(d).ok()?;
+            let ip: IpAddr = a.trim().parse().ok()?;
+            Some(hush_dns::SplitDomain { domain, server: SocketAddr::new(ip, 53) })
+        })
+        .collect();
+    if let Some(ext) = EXT.get() {
+        if let Ok(mut s) = ext.split.lock() {
+            *s = split;
+        }
+        if let Ok(mut slot) = ext.dns.write() {
+            *slot = None;
+        }
+        ext.rebuild_dns();
+    }
 }
 
 /// Mirror of the C struct in `hush_extension.h`.

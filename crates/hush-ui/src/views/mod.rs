@@ -127,6 +127,13 @@ fn App() -> Element {
     control_center::use_tray();
     use_background();
     use_hook(|| crate::prefs::apply_dock(crate::prefs::load().show_in_dock));
+    // Apple recommends requesting activation at every launch, so an updated
+    // extension inside a new app version replaces the old one.
+    #[cfg(target_os = "macos")]
+    use_hook(|| {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        crate::setup::activate_extension(tx);
+    });
     let mut page = use_signal(|| Page::Monitor);
     let (connected, error, pending, ext) = {
         let d = s.data();

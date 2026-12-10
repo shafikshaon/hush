@@ -8,3 +8,4 @@
 *.provisionprofile
 *.mobileprovision
 /macos/Signing.local.xcconfig
+/dist

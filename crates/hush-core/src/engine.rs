@@ -152,7 +152,8 @@ pub struct Engine {
     key_groups: Vec<Vec<GroupId>>,
     groups: Map<GroupId, AppGroup>,
     system_groups: Vec<GroupId>,
-    prefix_groups: Vec<(Box<str>, GroupId)>,
+    /// (text, group, match anywhere instead of as a prefix)
+    prefix_groups: Vec<(Box<str>, GroupId, bool)>,
     lists: Lists,
     v4_lens: Vec<u8>,
     v6_lens: Vec<u8>,
@@ -196,7 +197,8 @@ impl Engine {
             e.groups.insert(g.id, g.clone());
             match &g.members {
                 GroupMembers::System => e.system_groups.push(g.id),
-                GroupMembers::PathPrefix(p) => e.prefix_groups.push((p.clone(), g.id)),
+                GroupMembers::PathPrefix(p) => e.prefix_groups.push((p.clone(), g.id, false)),
+                GroupMembers::PathContains(p) => e.prefix_groups.push((p.clone(), g.id, true)),
                 GroupMembers::Keys(keys) => {
                     for k in keys {
                         let id = e.intern_key(k);
@@ -488,8 +490,8 @@ impl Engine {
                 f(ProcSel::Group(*g));
             }
         }
-        for (prefix, g) in &self.prefix_groups {
-            if p.path.starts_with(&**prefix) {
+        for (text, g, anywhere) in &self.prefix_groups {
+            if if *anywhere { p.path.contains(&**text) } else { p.path.starts_with(&**text) } {
                 f(ProcSel::Group(*g));
             }
         }

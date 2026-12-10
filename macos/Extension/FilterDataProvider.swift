@@ -10,6 +10,27 @@ private let appGroup = "773VX9J2VD.xyz.shafik.hush"
 private let dnsPeekBytes = 1500
 private let tlsPeekBytes = 2048
 
+/// Starts the Rust core once per process (the filter and the DNS proxy share it).
+func startHushCore() {
+    HushCore.startOnce()
+}
+
+private enum HushCore {
+    static let lock = NSLock()
+    static var started = false
+
+    static func startOnce() {
+        lock.lock(); defer { lock.unlock() }
+        guard !started else { return }
+        started = true
+        let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
+        let socket = container?.appendingPathComponent("ext.sock").path
+            ?? "/private/var/root/Library/Group Containers/\(appGroup)/ext.sock"
+        logger.info("starting; daemon socket \(socket, privacy: .public)")
+        socket.withCString { hush_ext_start($0, resumeCallback, logCallback) }
+    }
+}
+
 private func resumeCallback(_ flowID: UInt64, _ allow: Bool) {
     FilterDataProvider.shared?.resume(flowID: flowID, allow: allow)
 }
@@ -25,7 +46,7 @@ private func logCallback(_ level: Int32, _ message: UnsafePointer<CChar>?) {
 }
 
 /// Address string and port of an endpoint.
-private func describe(_ endpoint: Network.NWEndpoint?) -> (String?, UInt16) {
+func describe(_ endpoint: Network.NWEndpoint?) -> (String?, UInt16) {
     guard case let .hostPort(host, port)? = endpoint else { return (nil, 0) }
     var text: String
     switch host {
@@ -58,11 +79,7 @@ final class FilterDataProvider: NEFilterDataProvider {
 
     override func startFilter(completionHandler: @escaping (Error?) -> Void) {
         FilterDataProvider.shared = self
-        let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
-        let socket = container?.appendingPathComponent("ext.sock").path
-            ?? "/private/var/root/Library/Group Containers/\(appGroup)/ext.sock"
-        logger.info("starting filter; daemon socket \(socket, privacy: .public)")
-        socket.withCString { hush_ext_start($0, resumeCallback, logCallback) }
+        startHushCore()
         // Every non-loopback flow comes to handleNewFlow.
         let settings = NEFilterSettings(rules: [], defaultAction: .filterData)
         apply(settings) { error in

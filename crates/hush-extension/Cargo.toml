@@ -12,6 +12,8 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 hush-core = { path = "../hush-core" }
+hush-dns = { path = "../hush-dns" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
 hush-ipc = { path = "../hush-ipc", default-features = false }
 hush-platform-macos = { path = "../hush-platform-macos" }
 tracing = "0.1.44"

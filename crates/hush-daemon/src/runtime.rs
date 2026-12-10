@@ -167,6 +167,7 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     tokio::select! {
         _ = term.recv() => {}
         _ = tokio::signal::ctrl_c() => {}
+        _ = binary_replaced() => tracing::info!("hushd was updated; restarting"),
     }
     tracing::info!("shutting down");
     let (done_tx, done_rx) = oneshot::channel();
@@ -176,6 +177,21 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     let _ = std::fs::remove_file(&cfg.socket);
     let _ = std::fs::remove_file(&cfg.ext_socket);
     Ok(())
+}
+
+/// Resolves when this executable is replaced on disk (an app update), so
+/// launchd restarts the new version.
+async fn binary_replaced() {
+    let Ok(exe) = std::env::current_exe() else { return std::future::pending().await };
+    let stamp = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let original = stamp(&exe);
+    loop {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        let now = stamp(&exe);
+        if now.is_some() && now != original {
+            return;
+        }
+    }
 }
 
 fn bind(path: &Path, mode: u32) -> anyhow::Result<UnixListener> {

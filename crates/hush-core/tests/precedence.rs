@@ -311,3 +311,19 @@ fn nothing_matches_returns_none() {
         None
     );
 }
+
+#[test]
+fn simulator_group_matches_system_and_user_simulator_apps() {
+    let group = AppGroup { id: GroupId(2), members: GroupMembers::PathContains("/Library/Developer/CoreSimulator/".into()) };
+    let mut rule = Rule::new(1, Action::Deny, RemoteMatcher::Any);
+    rule.process = ProcessMatcher::Group(GroupId(2));
+    let set = RuleSet { rules: vec![rule], app_groups: vec![group], ..RuleSet::default() };
+    let user_app = proc("/Users/me/Library/Developer/CoreSimulator/Devices/ABC/data/Containers/Bundle/Application/X/App.app/App");
+    let runtime_app = proc(
+        "/Library/Developer/CoreSimulator/Volumes/iOS_23A/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS.simruntime/Contents/Resources/RuntimeRoot/Applications/MobileSafari.app/MobileSafari",
+    );
+    let other = proc("/Applications/Safari.app/Contents/MacOS/Safari");
+    assert_eq!(decide(&set, &out(&user_app, None, "203.0.113.1", 443)).map(|d| d.0), Some(Action::Deny));
+    assert_eq!(decide(&set, &out(&runtime_app, None, "203.0.113.1", 443)).map(|d| d.0), Some(Action::Deny));
+    assert_eq!(decide(&set, &out(&other, None, "203.0.113.1", 443)), None);
+}

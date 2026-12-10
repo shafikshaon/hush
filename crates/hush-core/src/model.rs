@@ -168,8 +168,11 @@ pub enum GroupMembers {
     System,
     /// Explicitly listed programs.
     Keys(Vec<ProcessKey>),
-    /// Every executable under a path prefix (for example the simulator runtime).
+    /// Every executable under a path prefix.
     PathPrefix(Box<str>),
+    /// Every executable whose path contains this text (for example the
+    /// simulator, whose apps live in each user's and the system's CoreSimulator folders).
+    PathContains(Box<str>),
 }
 
 /// A named set of programs that rules can target.
@@ -188,6 +191,7 @@ impl AppGroup {
             GroupMembers::System => p.is_system,
             GroupMembers::Keys(keys) => keys.iter().any(|k| p.has_key(k)),
             GroupMembers::PathPrefix(prefix) => p.path.starts_with(&**prefix),
+            GroupMembers::PathContains(part) => p.path.contains(&**part),
         }
     }
 }

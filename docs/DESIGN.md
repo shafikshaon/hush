@@ -1,128 +1,101 @@
 # Hush design
 
-Status: approved by the owner, 2026-12-09. **Scope: macOS only, personal use** (ADR 011, 012). Linux sections are kept as a record, not as plans.
+Status: built and running on macOS 27.2 (2026-12-10). **Scope: macOS only, personal use** (ADR 011, 012).
 
-Every platform statement is tagged:
-
-- **[F]** Fact: checked against the linked source, or the named header in the macOS 27.2 SDK (`NetworkExtension.framework/Headers`).
-- **[A]** Assumption: believed, not proven. Each risky one has a spike (S1–S8, section 12).
-- **[Q]** Open question: see `OPEN_QUESTIONS.md`.
+Statements are tagged:
+- **[F]** Fact: checked against the linked source, the named SDK header (macOS 27.2 SDK), or measured on this Mac.
+- **[A]** Assumption.
 
 Untagged text is a design choice.
 
 ## 1. What Hush is
 
-A per-application network monitor and firewall. It shows which app talks to which server and lets the user stop it. It is a privacy tool for legitimate software that phones home, not a defence against malware.
+A per-application network monitor and firewall. It shows which app talks to which server and lets the user stop it. It is a privacy tool for legitimate software that phones home, not a defence against malware ([THREAT_MODEL.md](THREAT_MODEL.md)).
 
 ## 2. Architecture
 
 ```
- Hush.app (user session, Rust + Dioxus)      hush (CLI)
-   alerts, rules, monitor, tray                  |
-   activates the extension, reads SSID           |
-              \                                  /
-               \____ Unix socket, hush-ipc _____/
+ Hush.app (user, Rust + Dioxus)          hush CLI
+   windows, alerts, menu bar panel           |
+   installs extension, daemon, filter        |
+              \______ Unix socket, CBOR ____/      /Library/Application Support/Hush/run/hushd.sock
                               |
-                        hushd (root)            control plane
-              rules, SQLite, blocklists, alert queue, profiles
-                              |
-                  hush-ipc: snapshots down, events up
-                              |
-      macOS system extension             Linux eBPF (GPL-2.0)
-      Swift shim -> Rust staticlib       + Aya loader in hushd
-      filter provider + DNS proxy        data plane
+                       hushd (root)                control plane: rules, SQLite, alerts,
+                              |                    blocklists, subscriptions, profiles, geo
+                 Unix socket in the app group      /private/var/root/Library/Group Containers/
+                              |                    773VX9J2VD.xyz.shafik.hush/ext.sock
+      system extension (root, sandboxed)           data plane
+        Swift: NEFilterDataProvider, NEDNSProxyProvider (marshalling only)
+        Rust staticlib: DataPlane (engine, pauses, DNS cache, SNI), identity, DNS resolver chain
 ```
 
-The **data plane** decides, the **control plane** remembers. `hushd` compiles rules into an immutable snapshot. The data plane swaps it in atomically and can keep deciding if `hushd` dies.
-
-Why not put everything in the macOS extension? Apple describes the filter data provider sandbox as blocking network access, IPC and disk writes **[F]** ([NEFilterProvider](https://developer.apple.com/documentation/networkextension/nefilterprovider)). Apple forum answers, seen only as search extracts, say macOS system extensions can nevertheless use XPC and Unix sockets within the App Sandbox **[A, S2]** ([thread 771709](https://developer.apple.com/forums/thread/771709)). Keeping storage and downloads in `hushd` stays clear of the rest of the restriction.
-
-Swift is limited to the extension entry point. The app calls SystemExtensions, NetworkExtension, CoreWLAN, CoreLocation and ServiceManagement from Rust through the `objc2-*` crates; these exist at 0.3.2 under Zlib/Apache-2.0/MIT **[F]** ([crates.io](https://crates.io/crates/objc2-network-extension)). That they cover every call we need is **[A, S1]**.
-
-## 3. Data model
-
-| Type | Key fields |
+| Crate | Role |
 |---|---|
-| `ProcessIdentity` | macOS: team ID + signing ID, path, cdhash. Linux: path, SHA-256, package |
-| `Process` | identity, pid + start time, owner uid, optional `via` helper |
-| `Connection` | id, process, direction, protocol, local/remote endpoint, hostname + its source, verdict, rule id, bytes in/out, timestamps |
-| `Rule` | process matcher, owner, direction, remote matcher, ports, protocol, action (allow/deny/ask), priority, lifetime, profile, group, sound, enabled, notes, hit count, last hit |
-| `RuleGroup` | local or subscribed (URL, ETag, interval), enabled |
-| `Profile` | name, network triggers |
-| `Blocklist` | source, format, license, interval, entries, enabled |
+| hush-core | Model, rule engine, precedence, tidy-up, `.lsrules`, names, networks |
+| hush-ipc | Protocol, codec, async client |
+| hush-store | SQLite: configuration, logs, rollups, retention, backup |
+| hush-daemon | State machine (`state.rs`), runtime, simulator, `hushd` |
+| hush-platform-macos | DataPlane, SNI and DNS parsers, code signatures, macOS system calls |
+| hush-extension | C ABI for the Swift shim |
+| hush-dns | DoH (HTTP/2), DoT, DoQ, fallback, split-DNS routing, metrics |
+| hush-blocklists | Parsers, conditional downloads, atomic saves, catalog |
+| hush-geoip | MaxMind-format lookup (DB-IP City Lite) |
+| hush-ui | Dioxus app, setup, Control Center, sounds, network watcher |
+| hush-cli | `hush` |
+| hush-plugin-api | Research assistant interface (deferred) |
 
-`via`, owner and the `ask` action are not in the original brief's rule list. `via`, owner and `ask` appear in the reference product's public rule documentation, and `via` and `ask` in `.lsrules`, so interoperability needs them **[F]** ([rules](https://help.obdev.at/littlesnitch6/concepts-rules), [.lsrules](https://help.obdev.at/littlesnitch6/adv-lsrules-file-format)).
+The **data plane decides, the control plane remembers.** The daemon compiles a rule set and sends it to the extension, which builds its own engine and keeps deciding if the daemon dies.
 
-## 4. macOS interception
+## 3. macOS interception
 
-Minimum: **macOS 15**. `remoteFlowEndpoint` needs 15.0 and its predecessor is deprecated from 15.0; `sourceProcessAuditToken` needs 13.0 **[F: NEFilterFlow.h]**.
+Minimum macOS 15 **[F: NEFilterFlow.h]** (`remoteFlowEndpoint`; `sourceProcessAuditToken` needs 13).
 
 | Need | Mechanism | Evidence |
 |---|---|---|
-| See flows | `NEFilterDataProvider` in a system extension; Developer ID distribution allowed | **[F]** [TN3134](https://developer.apple.com/documentation/technotes/tn3134-network-extension-provider-deployment) |
-| Direction | `NEFilterFlow.direction` | **[F: NEFilterFlow.h]** |
-| App and helper ("via") | `sourceAppAuditToken` and `sourceProcessAuditToken`; they differ when a system process connects for an app | **[F]** [docs](https://developer.apple.com/documentation/networkextension/nefilterflow/sourceprocessaudittoken) |
-| Signature from token | `SecCodeCopyGuestWithAttributes` with `kSecGuestAttributeAudit`, cached per token | API exists **[F]** [docs](https://developer.apple.com/documentation/security/seccodecopyguestwithattributes(_:_:_:_:)); works inside the sandbox **[A, S3]** |
-| Hold a flow during an alert | `pauseVerdict` / `resumeFlow` | **[F]** [docs](https://developer.apple.com/documentation/networkextension/nefilternewflowverdict/pause()) |
-| Change a live flow's verdict | `updateFlow:usingVerdict:forDirection:` | **[F: NEFilterDataProvider.h]**; whether it works after a plain allow verdict **[A, S4]** |
-| Byte counts | `statisticsReportFrequency`: roughly 5 s, 1 s or 0.5 s | **[F: NEFilterProvider.h]** |
-| Hostname | `remoteHostname`, set only for Network.framework and URLSession flows | **[F: NEFilterFlow.h]** |
+| See flows | `NEFilterDataProvider`, `NEFilterSettings(rules: [], defaultAction: .filterData)` | **[F]** live: all non-loopback flows arrive |
+| App and helper | `sourceAppAuditToken`, `sourceProcessAuditToken` | **[F]** [docs](https://developer.apple.com/documentation/networkextension/nefilterflow/sourceprocessaudittoken) |
+| Identity | `SecCodeCopyGuestWithAttributes(kSecGuestAttributeAudit)`; team trusted only with `anchor apple generic` | **[F]** works inside the sandboxed extension (S3) |
+| Hold for alerts | `pause()` / `resumeFlow`; TCP indefinitely, UDP ≤ 10 s | **[F]** [docs](https://developer.apple.com/documentation/networkextension/nefilternewflowverdict/pause()); live |
+| Host names | `remoteHostname`; else TLS SNI from the first 2 KB outbound (peek verdict); else DNS answers peeked on port 53 flows | **[F]** live sample of 257 flows: System 69, DNS 70, TLS 25, none 93 (mostly ICMP and local) |
+| Bytes | `shouldReport` + `statisticsReportFrequency = .low`; `handle(report)` | **[F: NEFilterProvider.h]** |
+| Loopback | Not filtered (OS default) | **[F: NEFilterSettings.h]** |
+| Max OS rules | 1000, so lists are matched in Rust | **[F: NEFilterSettings.h]** |
 
-Consequences:
+Flows without a remote endpoint at first (unconnected UDP) are decided on their first outbound data.
 
-- `NEFilterSettings` holds at most 1000 rules **[F: NEFilterSettings.h]**, so blocklists are matched in our Rust code, never pushed to the OS.
-- Loopback is allowed by default and needs explicit rules to be filtered **[F: NEFilterSettings.h]**. Hush leaves it unfiltered.
-- The remote endpoint can be nil when a flow first appears **[F: NEFilterFlow.h]**. For those, the shim asks for first data and decides then.
-- Packet Filter (`pf`) is not an alternative: Apple says it is not API **[F]** ([TN3165](https://developer.apple.com/documentation/technotes/tn3165-packet-filter-is-not-api)).
+### Pending connections
 
-Hostname sources, best first: `remoteHostname`; TLS SNI peeked from outbound bytes; a recent answer seen by our DNS proxy; none. The source is stored with the connection. An IP shared by many sites can be mislabelled by the DNS method, and the UI says so.
+- **TCP:** paused until answered.
+- **UDP:** denied at 9 s; the alert stays.
+- **Repeat attempts:** the same app, server, port, protocol and direction join one alert.
+- **No app window open:** the fail-open policy settles the connection, and it is queued for review.
+- **Switching to Silent Mode:** settles everything waiting.
+- **Daemon gone for 30 s:** the extension settles by its own fallback.
 
-### 4.1 Pending connections on macOS
+## 4. Spike results
 
-TCP flows can be paused indefinitely. UDP flows are dropped after 10 seconds **[F]** (same `pause()` docs).
-
-- **TCP:** pause until the user answers.
-- **UDP:** pause, then drop at 9 s ourselves so the event is logged. The alert stays open, and the answer applies to the app's next attempt.
-- Repeat attempts with the same process and destination join the open alert.
-- If the app gives up first, the alert remains useful for creating a rule. Client connect timeouts while paused: **[A, S4]**.
-- No UI connected: use the Silent Mode policy and queue the connection for review.
-- Built-in, visible rules allow DHCP, the system resolver and Hush itself, so an unanswered alert cannot take the machine offline.
-
-## 5. Linux interception (out of scope, ADR 011)
-
-cgroup `connect4/6` and `sendmsg4/6` return the verdict; a deny reaches the app as `EPERM` ([cgroup.c](https://github.com/torvalds/linux/blob/v6.12/kernel/bpf/cgroup.c)). These program types cannot sleep: `can_be_sleepable` lists only tracing, LSM, uprobe and struct_ops types ([verifier.c](https://github.com/torvalds/linux/blob/v6.12/kernel/bpf/verifier.c)) **[F]**.
-
-### Decision 1: pending connections on Linux
-
-| Option | For | Against |
+| ID | Question | Result |
 |---|---|---|
-| Deny, allow on retry | Nothing leaks | Apps that don't retry show an error |
-| Allow, then alert | Nothing breaks | First connection always leaks |
-| Hold the first packet in NFQUEUE | Closest to macOS: the app simply waits | More parts; coexists with the user's nftables rules; `libnetfilter_queue` is GPL, so we must speak netlink directly |
+| S1 | Install and enable everything from Rust (`objc2`) | **[F]** yes: extension activation, filter and DNS proxy configuration, daemon registration |
+| Q9 | Is development signing enough on the owner's Mac? | **[F]** yes, after Xcode registered the Mac |
+| S2 | Extension → daemon over a Unix socket in the app group container | **[F]** works |
+| S3 | Code signatures inside the sandbox | **[F]** works |
+| S4 | Pause behaviour, reports, extension updates | **[F]** TCP/UDP pause as documented; byte reports arrive for allowed flows; a higher build number replaces the running extension without a new approval |
+| S5 | Filter and DNS proxy in one extension | **[F]** builds and activates; live DNS proxy use not yet verified on this Mac |
+| S8 | Menu bar panel, always-on-top alerts | **[F]** works (tao `always_on_top`, `visible_on_all_workspaces`) |
+| — | SMAppService daemon approval | **[F]** stayed "disallowed" after approval on macOS 27.2; the classic LaunchDaemon fallback works (MACOS_BUILD.md) |
 
-**Choice:** hold in NFQUEUE, falling back to deny-then-retry. eBPF still decides everything with a known answer; only unknown flows are marked and queued. Marking the socket from the connect hook is **[A, S7]**.
+## 5. IPC (decision 2)
 
-**Kernel:** start at 6.12 with BTF. The reference product requires 6.12 because of verifier improvements **[F]** ([requirements](https://help.obdev.at/littlesnitch-linux/installation)). Older support is claimed only after VM tests pass there.
+Unix sockets carrying a 4-byte length and CBOR, at most 16 MiB per frame.
 
-**Incoming:** `cgroup_skb` ingress keyed by listening socket, with the owner recorded at bind time **[A, S7]**.
+- **Handshake:** `Hello` / `HelloReply` with a version; a different major version is refused.
+- **Unknown requests:** bodies are decoded separately, so an unknown request gets `Unsupported` instead of a dropped connection.
+- **Large values:** rule sets and blocklist entries go in chunks (`BlobKind::RuleSet{generation}`, `BlobKind::List{id, version}`). The extension caches lists, so a rule edit does not resend a million entries.
+- **Authentication:** clients need admin rights to change anything (peer uid → admin group). The extension link checks the peer's audit token against `identifier "xyz.shafik.hush.extension" and anchor apple generic and certificate leaf[subject.OU] = "773VX9J2VD"`.
+- **Slow subscribers:** they get `Gap` events instead of blocking the daemon.
 
-**Licensing:** the eBPF object ships as a separate GPL-2.0 file loaded at runtime, not embedded in `hushd`. Whether that separation is enough is for a lawyer **[Q8]**.
-
-## 6. Decision 2: IPC
-
-| | Choice | Alternatives |
-|---|---|---|
-| Transport | Unix domain socket | gRPC (heavy), XPC only (not on Linux) |
-| Encoding | CBOR, length-prefixed frames, 1 MiB cap | postcard (compact, but positional fields make version skew hard), JSON (slow for event streams; the CLI still prints JSON) |
-| Versioning | Hello exchanges `major.minor`. Different major: refuse with a clear error. Minor: unknown fields ignored, new fields optional | |
-
-Authentication: on macOS `LOCAL_PEERTOKEN` yields the peer's audit token **[F: sys/un.h]**, and `hushd` requires our team ID. On Linux, `SO_PEERCRED` gives the uid. Reading needs the console user or `hush` group; changes need admin rights or an authorised UI session.
-
-If S2 shows the extension cannot use the socket, the same frames travel over XPC.
-
-Slow clients get a bounded queue. Overflow drops live events and sends a "gap" marker; alerts are never dropped.
-
-## 7. Decision 3: storage
+## 6. Storage (decision 3)
 
 SQLite in WAL mode with one writer thread.
 
@@ -149,7 +122,7 @@ These are estimates, not measurements. Inputs: 40 active app/server pairs per mi
 
 A crash loses at most the current minute of traffic counts. Rule changes commit immediately.
 
-## 8. Decision 4: rule precedence
+## 7. Rule precedence (decision 4)
 
 Compare matching rules step by step; the first difference wins.
 
@@ -195,130 +168,33 @@ This follows the reference product's [published order](https://help.obdev.at/lit
 
 Most of the time goes to probing the 17 distinct CIDR prefix lengths for each address. Memory use and build time for large lists were not measured.
 
-## 9. Decision 5: process identity
+## 8. Process identity (decision 5)
 
-**macOS:** team ID + signing ID, which survives moves, renames and updates. Apple binaries match by platform status + signing ID. Unsigned and ad-hoc code falls back to path + cdhash, and a change triggers a new alert.
+Team ID + signing identifier survives moves, renames and updates. Apple platform code is matched by signing identifier. Anything else is matched by path. UIDs below 500 except 201 count as system processes, the same convention the reference product documents.
 
-**Linux:** "the same app" means, in order:
+## 9. DNS (decision 6)
 
-1. Same package and same path, where the package database's recorded checksum matches the file. Survives updates.
-2. Same path and same SHA-256. Strict, and asks again after each update.
-3. Path only, opt-in. Survives everything, including replacement of the binary.
+- **Hostname attribution** works without the proxy, from DNS answers peeked on port 53 flows.
+- **Encrypted DNS** uses the DNS proxy provider in the same extension, because the DNS settings API has no DoQ, metrics or log **[F: NEDNSSettings.h]**.
+- **Transports:** DoH over HTTP/2 (Quad9 refuses HTTP/1.1 with 505 **[F]** measured), DoT, DoQ (RFC 9250, ALPN `doq`, port 853). Each resolver has a pool of 4 connections, and resolvers are dialled by IP address so the proxy never resolves its own server.
+- **Routing:** split-DNS domains from `systemDNSSettings` (VPNs, company networks), `.local`, `home.arpa`, single-label and private reverse names go plainly to the network resolver. Everything else goes encrypted: primary, then fallback, then the network resolver if allowed (captive portals).
+- **Verified live [F]:** Quad9 and AdGuard over DoH, DoT and DoQ; AdGuard Family over DoQ; AdGuard blocks `doubleclick.net` (0.0.0.0); fallback to Cloudflare when the primary is unreachable.
 
-Interpreters (`python`, `node`) are identified as the interpreter, so a rule for one covers every script it runs. This limit applies on both systems.
+## 10. Fail-open (decision 7)
 
-## 10. Decision 6: DNS
+Default **fail-open**: the extension allows when it has no rules yet, or the daemon has been gone for 30 s. Configurable.
 
-### macOS
+## 11. Desktop UI (decision 8)
 
-| | DNS settings API | DNS proxy provider |
-|---|---|---|
-| Protocols | DoT and DoH classes only, no DoQ **[F: NEDNSSettings.h]** | Anything we implement |
-| Metrics, log, own fallback | No access to individual queries **[A]** | Yes |
-| User step | Must be enabled in System Settings **[F]** ([docs](https://developer.apple.com/documentation/networkextension/nednssettingsmanager)) | Extension approval |
-| Risk | Low | Our bug breaks name resolution |
+- **Main window:** Dioxus 0.7 desktop (WKWebView). It hides on close, so Hush stays in the menu bar.
+- **Other windows:** the alert window and Control Center are separate windows sharing one store; each re-renders on a watch channel.
+- **Menu bar:** tray-icon (Dioxus re-export) with a template icon drawn in code.
+- **Maps and charts:** the map is an SVG from Natural Earth 110m land, pre-projected (27 KB). Charts are HTML bars with index-based drag selection.
+- **macOS integration:** sounds are synthesized WAV through `NSSound`; the Dock icon uses `NSApplication.activationPolicy`; open-at-login uses `SMAppService.mainApp`.
 
-**Choice:** the DNS proxy provider, in the same system extension. The brief needs DoQ, metrics and a lookup log, and only the proxy provides them. It is allowed on unmanaged Macs with Developer ID **[F]** ([TN3134](https://developer.apple.com/documentation/technotes/tn3134-network-extension-provider-deployment)), though Apple notes it is usually used on managed devices ([docs](https://developer.apple.com/documentation/networkextension/nednsproxyprovider)). Its flows carry an audit token and a matching filter-flow ID **[F: NEFlowMetaData.h]**, but whether lookups made through the system resolver name the original app is **[A, S5]**. Running both providers in one extension, with outbound network access, is **[A, S5]**.
+## 12. Product features
 
-### Linux
-
-A stub on its own loopback address, registered with systemd-resolved as the default upstream. Without systemd-resolved, setup is opt-in and reversible. Hush never overwrites `/etc/resolv.conf` silently.
-
-### Not breaking VPNs and company networks
-
-- Encrypted DNS is off by default.
-- Domains a VPN or network claims as its own (split DNS) go to that network's resolver.
-- `.local`, single-label names and private reverse lookups stay local.
-- Captive portals: when both resolvers fail on a new network, use the network's resolver and say so in the tray. A strict setting disables this.
-
-How a DNS proxy interacts with VPN split DNS on macOS is **[A, S6]**.
-
-`hickory-resolver` 0.26.4 (MIT OR Apache-2.0) has `tls`, `https`, `quic` and `h3` features **[F]** ([crates.io](https://crates.io/crates/hickory-resolver)).
-
-## 11. Decisions 7 and 8
-
-### Decision 7: fail-open
-
-**Default: fail-open.** A privacy tool that cuts off the network when it crashes gets uninstalled.
-
-| Failure | Fail-open | Fail-closed |
-|---|---|---|
-| `hushd` down | Last snapshot applies; unmatched allowed | Last snapshot applies; unmatched denied |
-| Extension down | Decided by macOS **[A, S4]** | May not be enforceable **[A, S4]** |
-| eBPF loader down | Pinned programs keep last rules | Same, unmatched denied |
-
-### Decision 8: desktop UI
-
-Dioxus 0.7.10 desktop, checked in the crate source:
-
-| Need | Support | Gap and workaround |
-|---|---|---|
-| Several windows | `new_window` **[F]** | None |
-| Menu bar icon | `init_tray_icon` **[F]** | Pins tray-icon 0.21.3 while 0.28.0 is current |
-| Panel under the icon | Borderless window placed from the click position **[A, S8]** | tray-icon's Linux backend is AppIndicator/GTK; plan for a menu that opens a normal window |
-| Always on top | `set_always_on_top` **[F]** | tao documents **Wayland as unsupported** and X11 as a suggestion |
-| Alert over full-screen apps | Not exposed | Set window level and collection behaviour through `objc2` **[A, S8]** |
-
-Map: Natural Earth, public domain **[F]** ([terms](https://www.naturalearthdata.com/about/terms-of-use/)), pre-projected to SVG. Locations: DB-IP City Lite, CC BY 4.0 with attribution **[F]** ([DB-IP](https://db-ip.com/db/download/ip-to-city-lite)). The December 2026 file is 119.5 MB, so it is downloaded after install, with the smaller country database bundled.
-
-### Profile switching
-
-macOS: `CWWiFiClient` reports SSID changes **[F]** ([event](https://developer.apple.com/documentation/corewlan/cweventtype/ssiddidchange)). Reading the name needs Location permission, which forum posts say a daemon cannot hold **[A, S8]** ([thread 732431](https://developer.apple.com/forums/thread/732431)). So the app reads it and tells `hushd`. Without permission, profiles can match on gateway and DNS domain. Linux: NetworkManager over D-Bus.
-
-## 12. Spikes
-
-Spikes run at the start of stage 4 and need a signing identity.
-
-| ID | Proves |
-|---|---|
-| S1 | The app can install and enable the extension using only `objc2-*` |
-| S2 | The extension can reach `hushd` over a Unix socket; otherwise XPC |
-| S3 | Code signature lookup works inside the extension sandbox |
-| S4 | Pause behaviour with real apps, `updateFlow` after allow, reports after allow, behaviour when the extension crashes |
-| S5 | Filter and DNS proxy share one extension; original app visible for system-resolver lookups |
-| S6 | DNS proxy with VPN split DNS |
-| S8 | Tray panel position, alerts over full-screen apps, SSID from the app |
-
-## 13. Threat model
-
-**Protects against:** ordinary apps making connections the user does not want, and the user not knowing about them.
-
-**Does not protect against:**
-
-- Software with root or kernel access, which can disable Hush.
-- Data sent through an allowed app, such as a script driving the browser.
-- Scripts hiding behind a shared interpreter.
-- Data leaking through allowed DNS lookups.
-- Wrong hostnames caused by shared IPs, encrypted SNI or an app's own DoH.
-- Linux: resource exhaustion in eBPF maps.
-- Traffic before Hush starts at boot.
-
-**Protecting Hush itself:** IPC peers are authenticated, frames are size-limited, and parsers for `.lsrules`, blocklists, DNS and SNI are fuzzed since they read hostile input. Subscribed rule groups require HTTPS. A subscription may contain allow rules, so new ones need approval by default. The connection log is sensitive: root-only files, no telemetry, one-click erase.
-
-## 14. Licensing findings
-
-Auditing 591 downloaded candidate crates (Dioxus, hickory, rusqlite, rodio, zbus, maxminddb and dependencies):
-
-- No crate is copyleft-only beyond MPL-2.0, which is allowed.
-- 18 crates, all ICU/Unicode, use **Unicode-3.0**, which the brief's allowlist omits . A few others combine allowed licenses with Unicode-3.0 or NCSA.
-- Unicode-3.0 is now allowed (ADR 013). The Linux GTK/WebKitGTK LGPL question is moot (ADR 011).
-
-## 15. Build order
-
-| Stage | Work |
-|---|---|
-| 1 | Scaffold, CI, design (this document) |
-| 2 | Rule engine, property tests, benchmarks |
-| 3 | Store, IPC, daemon, CLI, plus a simulated flow source so the UI can be built without the extension |
-| 4 | macOS interception: spikes, observe, attribute, block, count |
-| 5 | DNS proxy and blocklists |
-| 6 | Dioxus UI |
-| 7 | Profiles, subscriptions, `.lsrules`, tidy-up, sounds |
-| 8 | Signing and install on the owner's Mac, backup and restore, docs, parity audit |
-
-## 16. Product features
-
-- **Licensing, trial, demo mode, auto-update:** dropped; personal use only (ADR 012).
-- **Signing:** Apple Development signing with a provisioning profile that grants the Network Extension entitlement. Whether that is enough without notarization is spike S1 / Q9.
-- **Backup:** one versioned JSON file with rules, groups, profiles and settings; no history.
-- **Observability:** `tracing` logs and a metrics request over IPC.
+- **Licensing, trial, demo mode, auto-update:** dropped (ADR 012).
+- **Distribution:** a Developer ID, notarized, stapled `.dmg` from `macos/release.sh`.
+- **Backup:** one JSON document; `Restore` replaces configuration, keeps history.
+- **Research assistant:** trait and `Request::Explain` only (hush-plugin-api).
