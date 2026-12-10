@@ -26,7 +26,7 @@ options() { # $1 = export | upload
 PLIST
 }
 
-echo "1/5 Archiving build $BUILD…"
+echo "1/5 Archiving build ${BUILD}…"
 xcodegen generate -q </dev/null >/dev/null
 rm -rf "$OUT/Hush.xcarchive"
 xcodebuild -project Hush.xcodeproj -scheme Hush -configuration Release -derivedDataPath "$ROOT/target/xcode-release" \
