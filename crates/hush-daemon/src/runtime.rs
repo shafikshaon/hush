@@ -32,6 +32,76 @@ pub struct Config {
     pub check_peers: bool,
     /// Download the location database if missing.
     pub download_geo: bool,
+    /// Encrypt the database with a key kept in the System keychain.
+    pub encrypt_database: bool,
+}
+
+/// Keychain item holding the database key.
+const KEY_SERVICE: &str = "xyz.shafik.hush.database";
+const KEY_ACCOUNT: &str = "hushd";
+
+/// The database key: read from the keychain, or made and stored there.
+#[cfg(target_os = "macos")]
+fn database_key() -> anyhow::Result<[u8; 32]> {
+    use security_framework::passwords::{get_generic_password, set_generic_password};
+    if let Ok(k) = get_generic_password(KEY_SERVICE, KEY_ACCOUNT)
+        && let Ok(key) = <[u8; 32]>::try_from(k.as_slice())
+    {
+        return Ok(key);
+    }
+    let mut key = [0u8; 32];
+    std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut key)?;
+    set_generic_password(KEY_SERVICE, KEY_ACCOUNT, &key).context("storing the database key in the keychain")?;
+    let back = get_generic_password(KEY_SERVICE, KEY_ACCOUNT).context("reading the database key back")?;
+    anyhow::ensure!(back == key, "the keychain returned a different key");
+    tracing::info!("created the database encryption key in the keychain");
+    Ok(key)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn database_key() -> anyhow::Result<[u8; 32]> {
+    anyhow::bail!("no keychain on this platform")
+}
+
+/// Opens the database, encrypted when possible. If the key no longer opens it
+/// (the keychain was reset), the file is set aside, a new one is started and
+/// the newest daily backup restores rules and settings.
+fn open_store(data_dir: &Path, encrypt: bool) -> anyhow::Result<Store> {
+    let path = data_dir.join("hush.sqlite");
+    if !encrypt {
+        return Store::open(&path).context("opening the database");
+    }
+    let key = match database_key() {
+        Ok(k) => k,
+        Err(e) if hush_store::is_plaintext(&path) || !path.exists() => {
+            tracing::warn!(%e, "keychain unavailable; the database stays unencrypted for now");
+            return Store::open(&path).context("opening the database");
+        }
+        Err(e) => return Err(e.context("the database is encrypted but its key is unavailable")),
+    };
+    match Store::open_encrypted(&path, &key) {
+        Ok(s) => Ok(s),
+        Err(hush_store::StoreError::WrongKey) => {
+            let aside = data_dir.join(format!("hush.sqlite.unreadable-{}", now()));
+            std::fs::rename(&path, &aside).context("setting the unreadable database aside")?;
+            tracing::error!(path = %aside.display(), "the database key does not match; starting a new database");
+            let mut store = Store::open_encrypted(&path, &key).context("creating a new database")?;
+            if let Some(b) = newest_backup(&data_dir.join("backups")) {
+                store.restore(&b).context("restoring the newest backup")?;
+                tracing::info!("rules and settings restored from the newest daily backup");
+            }
+            Ok(store)
+        }
+        Err(e) => Err(anyhow::Error::new(e).context("opening the database")),
+    }
+}
+
+/// The newest automatic backup, if any.
+fn newest_backup(dir: &Path) -> Option<hush_store::Backup> {
+    let mut names: Vec<_> =
+        std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+    names.sort();
+    names.iter().rev().find_map(|p| serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok())
 }
 
 enum CoreMsg {
@@ -153,7 +223,7 @@ fn download_geo(data_dir: &Path) -> anyhow::Result<MmdbGeo> {
 /// Runs the daemon until SIGTERM or SIGINT.
 pub async fn run(cfg: Config) -> anyhow::Result<()> {
     std::fs::create_dir_all(&cfg.data_dir).with_context(|| format!("creating {}", cfg.data_dir.display()))?;
-    let store = Store::open(&cfg.data_dir.join("hush.sqlite")).context("opening the database")?;
+    let store = open_store(&cfg.data_dir, cfg.encrypt_database)?;
     let geo_file = geo_path(&cfg.data_dir);
     let geo: Box<dyn GeoLookup> = match MmdbGeo::open(&geo_file) {
         Ok(g) => Box::new(g),

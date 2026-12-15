@@ -104,10 +104,38 @@ pub fn move_widget(l: &mut Layout, index: usize, delta: isize) {
     }
 }
 
-/// A 22-point template image: a shield with a slash, drawn in code.
-fn icon() -> Option<Icon> {
+/// Activity bars: connections in each of the last eight 5-second slices,
+/// scaled to heights 0..=4 (the busiest slice is 4; any activity is at least 1).
+pub fn activity_levels(timestamps: impl Iterator<Item = u64>, now: u64) -> [u8; 8] {
+    let mut counts = [0u32; 8];
+    for t in timestamps {
+        let age = now.saturating_sub(t);
+        if age < 40 {
+            counts[7 - (age / 5) as usize] += 1;
+        }
+    }
+    let max = counts.iter().copied().max().unwrap_or(0).max(1);
+    counts.map(|c| if c == 0 { 0 } else { (c * 4).div_ceil(max).clamp(1, 4) as u8 })
+}
+
+/// A 22-point template image: a shield with a slash, drawn in code, with
+/// optional activity bars to its right.
+fn icon_with(levels: Option<[u8; 8]>) -> Option<Icon> {
     const N: u32 = 44;
-    let mut rgba = vec![0u8; (N * N * 4) as usize];
+    const BAR: u32 = 5;
+    let width = if levels.is_some() { N + 8 * BAR + 4 } else { N };
+    let mut rgba = vec![0u8; (width * N * 4) as usize];
+    if let Some(levels) = levels {
+        for (b, level) in levels.iter().enumerate() {
+            let h = u32::from(*level) * 8;
+            let x0 = N + 4 + b as u32 * BAR;
+            for y in (N - 6 - h)..(N - 6) {
+                for x in x0..x0 + BAR - 1 {
+                    rgba[((y * width + x) * 4 + 3) as usize] = 255;
+                }
+            }
+        }
+    }
     for y in 0..N {
         for x in 0..N {
             let (fx, fy) = (x as f32 / N as f32 - 0.5, y as f32 / N as f32);
@@ -117,12 +145,16 @@ fn icon() -> Option<Icon> {
             let inner = fy > 0.16 && fy < 0.87 && fx.abs() < half - 0.08;
             let slash = (fx + (fy - 0.5)).abs() < 0.05 && inside;
             if (inside && !inner) || slash {
-                let i = ((y * N + x) * 4) as usize;
+                let i = ((y * width + x) * 4) as usize;
                 rgba[i + 3] = 255;
             }
         }
     }
-    Icon::from_rgba(rgba, N, N).ok()
+    Icon::from_rgba(rgba, width, N).ok()
+}
+
+fn icon() -> Option<Icon> {
+    icon_with(None)
 }
 
 /// Modes in the menu bar menu, with their check items.
@@ -215,6 +247,28 @@ pub fn use_tray() {
             id if id.starts_with("snooze:") => command(Command::Temporary(false, id[7..].parse().unwrap_or(0))),
             id if id.starts_with("learn:") => command(Command::Temporary(true, id[6..].parse().unwrap_or(0))),
             _ => {}
+        }
+    });
+    // Live activity in the menu bar icon.
+    use_future(|| async {
+        let s = crate::store::store();
+        let mut last = None;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let want = crate::prefs::load().menu_bar_activity.then(|| {
+                let now = super::now();
+                activity_levels(s.data().recent.iter().rev().take_while(|c| now.saturating_sub(c.ts) < 40).map(|c| c.ts), now)
+            });
+            if want != last {
+                if let Some(i) = icon_with(want) {
+                    TRAY.with(|t| {
+                        if let Some(t) = t.borrow().as_ref() {
+                            let _ = t.set_icon_with_as_template(Some(i), true);
+                        }
+                    });
+                }
+                last = want;
+            }
         }
     });
     use_tray_icon_event_handler(|ev| {
@@ -476,6 +530,16 @@ fn GraphWidget() -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn activity_bars() {
+        assert_eq!(activity_levels(std::iter::empty(), 100), [0; 8]);
+        let l = activity_levels([100, 100, 100, 99, 70, 50].into_iter(), 100);
+        assert_eq!(l[7], 4, "busiest slice is full");
+        assert_eq!(l[1], 1, "30 s ago: 1 against a busiest 4");
+        assert_eq!(l[0], 0, "older than 40 s is gone");
+        assert!(icon_with(Some(l)).is_some() && icon_with(None).is_some());
+    }
 
     #[test]
     fn layout_moves_and_round_trips() {

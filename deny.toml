@@ -14,6 +14,10 @@ allow = [
     "MPL-2.0",
     # ADR 013
     "Unicode-3.0",
+    # ADR 024: SQLCipher's bundled source (SQLite's public-domain blessing;
+    # libtomcrypt, not compiled on macOS, where CommonCrypto is used).
+    "blessing",
+    "WTFPL",
 ]
 # Our own unpublished crates are proprietary.
 private = { ignore = true }

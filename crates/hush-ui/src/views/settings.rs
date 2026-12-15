@@ -89,6 +89,13 @@ pub fn Settings() -> Element {
             } } " show Hush in the Dock (otherwise it lives in the menu bar only)" }
             label { "Login" }
             {open_at_login_control(&mut at_login, note)}
+            label { "Menu bar" }
+            label { input { r#type: "checkbox", checked: prefs().menu_bar_activity, onchange: move |e: FormEvent| {
+                let mut p = prefs();
+                p.menu_bar_activity = e.checked();
+                crate::prefs::save(&p);
+                prefs.set(p);
+            } } " show live connection activity next to the Hush icon" }
         }
         h2 { "Filtering" }
         div { class: "card form",
@@ -195,6 +202,7 @@ pub fn Settings() -> Element {
             button { class: "btn deny", onclick: { let call = call.clone(); move |_| call(Request::ClearHistory) }, "Erase history" }
         }
         AutoBackups {}
+        BrowserHelper {}
         h2 { "About" }
         div { class: "card small muted",
             div { {format!("Hush {}", hush_core::product::running_build().display())} }
@@ -237,6 +245,39 @@ fn AutoBackups() -> Element {
                 div { class: "row", key: "{b.name}",
                     span { class: "grow", {format!("{} · {} rules", b.name.trim_start_matches("rules-").trim_end_matches(".json"), b.rules)} }
                     button { class: "btn tiny", onclick: { let s = s.clone(); let name = b.name.clone(); move |_| menu.call(&s, Request::RestoreBackup(name.clone()), "Backup restored") }, "Restore" }
+                }
+            }
+        }
+    }
+}
+
+/// Installs the browser helper that labels connections with their page.
+#[component]
+fn BrowserHelper() -> Element {
+    let menu = super::menu::use_menu();
+    let mut installed = use_signal(crate::browser::installed);
+    rsx! {
+        h2 { "Browser helper" }
+        div { class: "card small",
+            div { class: "row",
+                div { class: "grow",
+                    b { "Exact pages for review by site" }
+                    div { class: "muted", "A small extension for Chrome, Brave, Edge, Arc and other Chromium browsers tells Hush which tab loaded each server, so \"By site visit\" is exact instead of a timing guess. It sends host names only (no addresses, paths or page content), and only to Hush on this Mac." }
+                }
+                button { class: "btn primary", onclick: move |_| match crate::browser::install() {
+                    Ok(list) => { installed.set(true); menu.toast(format!("Registered with {}", list.join(", "))); }
+                    Err(e) => menu.toast(e),
+                }, if installed() { "Reinstall" } else { "Install" } }
+            }
+            if installed() {
+                ol { style: "margin:8px 0 0; padding-left:18px",
+                    li { "In your browser, open the Extensions page and switch on Developer mode." }
+                    li { "Choose Load unpacked and select the Hush BrowserHelper folder." }
+                    li { "Restart the browser once." }
+                }
+                div { class: "row", style: "margin-top:6px",
+                    button { class: "btn", onclick: move |_| { if let Some(d) = crate::browser::extension_dir() { let _ = std::process::Command::new("/usr/bin/open").arg(d).status(); } }, "Show folder" }
+                    button { class: "btn", onclick: move |_| { let _ = std::process::Command::new("/usr/bin/open").args(["-a", "Google Chrome", "chrome://extensions"]).status(); }, "Open Chrome extensions" }
                 }
             }
         }

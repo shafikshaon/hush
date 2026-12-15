@@ -44,6 +44,7 @@ pub fn main_from_args() -> anyhow::Result<()> {
             ext_socket: args.ext_socket.clone(),
             check_peers: !args.no_peer_checks,
             download_geo: !args.no_geo_download,
+            encrypt_database: !args.no_peer_checks,
         };
         if args.simulate {
             let ext = args.ext_socket;

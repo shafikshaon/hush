@@ -286,6 +286,10 @@ fn preset(name: &str) -> anyhow::Result<Resolver> {
 /// Parses arguments and runs one command.
 pub fn main_from_args() -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    // Chrome starts native messaging hosts with the extension's origin as the first argument.
+    if std::env::args().nth(1).is_some_and(|a| a.starts_with("chrome-extension://")) {
+        return rt.block_on(native_host());
+    }
     rt.block_on(run(Cli::parse()))
 }
 
@@ -584,5 +588,95 @@ mod tests {
             use clap::CommandFactory;
             Cli::command().debug_assert();
         }
+    }
+}
+
+/// Reads one native-messaging message: a 32-bit length in native byte order, then JSON.
+pub fn read_native_message(input: &mut impl std::io::Read) -> std::io::Result<Option<serde_json::Value>> {
+    let mut len = [0u8; 4];
+    match input.read_exact(&mut len) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let n = u32::from_ne_bytes(len) as usize;
+    if n > 1 << 20 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "message too large"));
+    }
+    let mut body = vec![0u8; n];
+    input.read_exact(&mut body)?;
+    serde_json::from_slice(&body).map(Some).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+/// Turns a message from the browser helper into visits (tab sites reduced to their site).
+pub fn visits_from(msg: &serde_json::Value, now: u64) -> Vec<hush_ipc::BrowserVisit> {
+    let Some(list) = msg.get("visits").and_then(|v| v.as_array()) else { return Vec::new() };
+    list.iter()
+        .take(500)
+        .filter_map(|v| {
+            let site = v.get("site")?.as_str()?;
+            let host = v.get("host")?.as_str()?;
+            let ok = |h: &str| !h.is_empty() && h.len() <= 253 && h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+            if !ok(site) || !ok(host) {
+                return None;
+            }
+            Some(hush_ipc::BrowserVisit {
+                browser: v.get("browser").and_then(|b| b.as_str()).unwrap_or("chrome").chars().take(20).collect(),
+                site: hush_core::name::registrable_domain(site),
+                host: host.to_ascii_lowercase(),
+                ts: v.get("ts").and_then(serde_json::Value::as_u64).unwrap_or(now).min(now),
+            })
+        })
+        .collect()
+}
+
+/// Native messaging host for the "Hush page labels" browser extension: relays
+/// which page each server was loaded for to the Hush service.
+async fn native_host() -> anyhow::Result<()> {
+    let path = socket_path(None);
+    let mut client = None;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        let mut stdin = std::io::stdin().lock();
+        while let Ok(Some(msg)) = read_native_message(&mut stdin) {
+            if tx.send(msg).is_err() {
+                break;
+            }
+        }
+    });
+    while let Some(msg) = rx.recv().await {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let visits = visits_from(&msg, now);
+        if visits.is_empty() {
+            continue;
+        }
+        if client.is_none() {
+            client = Client::connect(&path, ClientKind::Cli).await.ok();
+        }
+        if let Some(c) = &client
+            && c.call(Request::BrowserVisits(visits)).await.is_err()
+        {
+            client = None;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod native_tests {
+    use super::*;
+
+    #[test]
+    fn native_messages() {
+        let body =
+            br#"{"visits":[{"browser":"chrome","site":"www.youtube.com","host":"I.YTIMG.com","ts":5},{"site":"bad site","host":"x.com"}]}"#;
+        let mut framed = (body.len() as u32).to_ne_bytes().to_vec();
+        framed.extend_from_slice(body);
+        let mut r = &framed[..];
+        let msg = read_native_message(&mut r).unwrap().unwrap();
+        assert!(read_native_message(&mut r).unwrap().is_none(), "end of input");
+        let v = visits_from(&msg, 100);
+        assert_eq!(v.len(), 1, "malformed names are dropped");
+        assert_eq!((v[0].site.as_str(), v[0].host.as_str(), v[0].ts), ("youtube.com", "i.ytimg.com", 5));
     }
 }

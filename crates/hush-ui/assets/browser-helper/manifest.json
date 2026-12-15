@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Hush page labels",
+  "version": "1.0",
+  "description": "Tells Hush on this Mac which page each server was loaded for, so Hush can group connections by site. Sends host names only, and only to Hush.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3ZYHhd+P6cKQqc+fDqh56BObP4h8ETfuxsxRaQXpNiXfql+mBhxlc38MjaNIaDAK9JwJMqdAx3j+0NAj4at/Zc4Z5QB89DczlpjIexyLPmwFeNBmYQF+5fxoLOKFIg09/fYcTYqU8rmSutJtmcJXzcnNnld1PrZjuUElQg6ING/2WzEiIo547lq/rq5oL9108cb6K2k5e7Uwoi7lO/6wqAWObq7a7Pz6kgH9xedkvRJ2YftoLzA9hM5w1CfHmT/3FPWwDpkvD4fSeivT0R1kDOK5dyWHSzKeNNmn9Ak8389WklHPLenYSRfgtmhsVMTW+I+V2DHqz0PJjQFQ36996wIDAQAB",
+  "permissions": ["webRequest", "nativeMessaging"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" }
+}

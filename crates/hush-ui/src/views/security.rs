@@ -431,6 +431,7 @@ pub fn Security() -> Element {
                 }
             }
         }
+        LeakTest {}
         h2 { "Trusted network apps" }
         div { class: "card small",
             div { class: "muted", "VPN clients and similar tools that need their own DNS and connections. They are exempt from bypass protection and the unencrypted block; your other rules still apply." }
@@ -443,6 +444,55 @@ pub fn Security() -> Element {
                         st.dns.trusted_apps.retain(|x| *x != k);
                         let _ = s.call(Request::SetSettings(st)).await;
                     }); } }, "Remove" }
+                }
+            }
+        }
+    }
+}
+
+/// Runs the leak test and shows its results.
+#[component]
+fn LeakTest() -> Element {
+    let s = use_store();
+    let mut results = use_signal(|| None::<Vec<crate::leak::Check>>);
+    let mut running = use_signal(|| false);
+    let run = move |_| {
+        let s = s.clone();
+        running.set(true);
+        spawn(async move {
+            let Response::Settings(st) = s.call(Request::GetSettings).await else {
+                running.set(false);
+                return;
+            };
+            let lookup = async |name: &str| {
+                let q = hush_ipc::DnsQuery { since: None, search: Some(name.to_owned()), limit: 5, blocked_only: false };
+                match s.call(Request::QueryDns(q)).await {
+                    Response::Dns(r) => r.into_iter().find(|x| x.name.trim_end_matches('.').eq_ignore_ascii_case(name)).map(|x| x.resolver),
+                    _ => None,
+                }
+            };
+            results.set(Some(crate::leak::run(&st, lookup).await));
+            running.set(false);
+        });
+    };
+    rsx! {
+        h2 { "Leak test" }
+        div { class: "card small",
+            div { class: "row",
+                div { class: "grow muted", "Checks from this Mac that lookups go through Hush encrypted, that apps cannot reach their own DNS services, and that plain-text connections are blocked. Uses no outside test service." }
+                button { class: "btn", disabled: running(), onclick: run, if running() { "Testing…" } else { "Run leak test" } }
+            }
+            if let Some(list) = results() {
+                for c in list {
+                    div { class: "row", key: "{c.name}", style: "margin-top:6px",
+                        {match &c.outcome {
+                            crate::leak::Outcome::Pass(_) => rsx! { span { class: "status-ok", "● Pass" } },
+                            crate::leak::Outcome::Fail(_) => rsx! { span { class: "status-bad", "● Leak" } },
+                            crate::leak::Outcome::Skipped(_) => rsx! { span { class: "status-warn", "● Off" } },
+                        }}
+                        b { style: "width:120px", "{c.name}" }
+                        span { class: "grow", {match &c.outcome { crate::leak::Outcome::Pass(t) | crate::leak::Outcome::Fail(t) | crate::leak::Outcome::Skipped(t) => t.clone() }} }
+                    }
                 }
             }
         }

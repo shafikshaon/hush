@@ -15,6 +15,13 @@
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>xyz.shafik.hush</string>
+      <key>CFBundleURLSchemes</key><array><string>hush</string></array>
+    </dict>
+  </array>
   <key>NSHumanReadableCopyright</key><string>Private use.</string>
   <key>NSLocationUsageDescription</key><string>Hush reads the name of your Wi-Fi network to switch profiles automatically. Your location is never stored or sent anywhere.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>Hush reads the name of your Wi-Fi network to switch profiles automatically. Your location is never stored or sent anywhere.</string>

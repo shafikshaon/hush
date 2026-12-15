@@ -130,6 +130,28 @@ Status:
 | X.9 | Trusted network apps (VPN clients such as Cloudflare WARP) | done | Same test |
 | X.10 | Security Checkup (Hush, FileVault, macOS firewall, VPN tunnel) | done | `checkup_reflects_settings`, `parses_system_tools` |
 | X.11 | Review by site visit (group a page load's domains, allow/deny in one go) | done | `bursts_become_visits_labelled_by_the_first_site`, `review_items_can_be_dismissed_but_waiting_ones_cannot` |
+| X.12 | Smart alerts (same-site servers of an allowed site) | done | `smart_alerts_match_the_same_site`, `smart_alerts_allow_servers_of_an_allowed_site` |
+| X.13 | Batch alerts (one decision per page load) | done | `batch_for` in the alert window; grouping tests in `sites.rs` |
+| X.14 | Learning mode | done | `learning_counts_what_it_recorded` |
+| X.15 | Snooze (menu bar, links) | done | `snooze_allows_then_ends_with_a_notice`, `temporary_modes` |
+| X.16 | Why was this blocked? | done | `every_reason_has_an_explanation`, `remedies_fit_the_cause` |
+| X.17 | Blocked-site notifications | done | `first_connections_and_blocked_sites_notify`, `notices_respect_preferences` |
+| X.18 | Live activity in the menu bar | done | `activity_bars` |
+| X.19 | Daily rule backups and undo | done | `undo_reverts_new_changed_and_deleted_rules`, `daily_backups_can_be_listed_and_restored` |
+| X.20 | Tamper alerts | done | `tamper_detection_reports_only_losses` |
+| X.21 | First-connection alerts with app reputation | done | `first_seen_and_app_reports`, `reputations` |
+| X.22 | Leak test | done | `judgements` in `leak.rs` |
+| X.23 | Per-app data limits and upload warnings | done | `data_limits_warn_and_block_until_midnight`, `uploads_warn_once_an_hour` |
+| X.24 | Focus and Shortcuts (`hush://` links) | done | `links` in `urlcmd.rs` |
+| X.25 | VPN kill switch | done | `kill_switch_follows_vpn_and_network`, `kill_switch_rules_override_allow_rules_but_spare_local_and_vpn`, `kill_switch_rules_follow_the_vpn` |
+| X.26 | Public Wi-Fi guard and per-network profiles | done | `untrusted_networks_are_announced_once` |
+| X.27 | Away mode (screen locked) | done | `away_mode_denies_while_locked`, `lock_state` |
+| X.28 | Quiet macOS services | done | `quiet_services_cover_only_apple_services_and_yield_to_your_rules` |
+| X.29 | Weekly privacy report and tracker score | done | `grades_and_summary` |
+| X.30 | Country blocking | done | `blocked_countries_become_a_generated_list`, `country_networks_from_the_installed_database` |
+| X.31 | Newly registered domain lists | done | catalog entries (HaGeZi NRD) |
+| X.32 | Exact per-site grouping (browser helper) | done | `native_messages`, `manifests_agree`, `browser_helper_labels_connections_with_their_page` |
+| X.33 | Encrypted database | done | `encrypted_databases_migrate_and_need_the_key` |
 
 ## 3.8 CLI
 

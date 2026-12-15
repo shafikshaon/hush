@@ -2283,7 +2283,7 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "hush-blocklists"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "hush-core",
  "serde_json",
@@ -2294,7 +2294,7 @@ dependencies = [
 
 [[package]]
 name = "hush-cli"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2307,7 +2307,7 @@ dependencies = [
 
 [[package]]
 name = "hush-core"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "criterion",
  "foldhash",
@@ -2319,7 +2319,7 @@ dependencies = [
 
 [[package]]
 name = "hush-daemon"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2332,6 +2332,7 @@ dependencies = [
  "hush-platform-macos",
  "hush-store",
  "libc",
+ "security-framework",
  "serde_json",
  "tokio",
  "tracing",
@@ -2340,7 +2341,7 @@ dependencies = [
 
 [[package]]
 name = "hush-dns"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "bytes",
  "h2",
@@ -2359,7 +2360,7 @@ dependencies = [
 
 [[package]]
 name = "hush-extension"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "hush-core",
  "hush-dns",
@@ -2372,7 +2373,7 @@ dependencies = [
 
 [[package]]
 name = "hush-geoip"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "hush-core",
  "hush-ipc",
@@ -2383,7 +2384,7 @@ dependencies = [
 
 [[package]]
 name = "hush-ipc"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "ciborium",
  "hush-core",
@@ -2394,11 +2395,11 @@ dependencies = [
 
 [[package]]
 name = "hush-platform-linux"
-version = "0.3.1"
+version = "0.4.0"
 
 [[package]]
 name = "hush-platform-macos"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "core-foundation",
  "core-foundation-sys",
@@ -2412,7 +2413,7 @@ dependencies = [
 
 [[package]]
 name = "hush-plugin-api"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "hush-ipc",
  "serde",
@@ -2420,7 +2421,7 @@ dependencies = [
 
 [[package]]
 name = "hush-store"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "hush-core",
  "hush-ipc",
@@ -2432,7 +2433,7 @@ dependencies = [
 
 [[package]]
 name = "hush-ui"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "block2",
  "dioxus",
@@ -2937,6 +2938,7 @@ checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
 dependencies = [
  "cc",
  "pkg-config",
+ "sqlcipher-src",
  "vcpkg",
 ]
 
@@ -5219,6 +5221,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "sqlcipher-src"
+version = "420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd6b5280ed2593d07b2816ec531821c15c306903bcca224716f1fbcc2bbfedfe"
+
+[[package]]
 name = "sqlite-wasm-rs"
 version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5226,6 +5234,7 @@ checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
 dependencies = [
  "cc",
  "rsqlite-vfs",
+ "sqlcipher-src",
 ]
 
 [[package]]

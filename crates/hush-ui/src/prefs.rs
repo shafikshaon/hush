@@ -9,11 +9,15 @@ use serde::{Deserialize, Serialize};
 pub struct AppPrefs {
     /// Show the Dock icon; off makes Hush a menu bar app.
     pub show_in_dock: bool,
+    /// When the last weekly report notification was shown.
+    pub last_weekly_report: u64,
+    /// Show live activity in the menu bar icon.
+    pub menu_bar_activity: bool,
 }
 
 impl Default for AppPrefs {
     fn default() -> Self {
-        AppPrefs { show_in_dock: true }
+        AppPrefs { show_in_dock: true, last_weekly_report: 0, menu_bar_activity: true }
     }
 }
 

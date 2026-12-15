@@ -32,6 +32,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2.191"
+security-framework = "3.7.0"
 
 [lints]
 workspace = true

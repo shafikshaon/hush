@@ -112,6 +112,84 @@ Browsers cache answers: restart the browser after changing these settings.
 
 In **Alerts & Review → By site visit**, each page load is one card. For example, "Google Chrome opened youtube.com" lists `youtube.com`, `ytimg.com`, `googlevideo.com` and the rest. Tick what you want, then **Allow checked** or **Allow checked, deny the rest**. Rules apply to that app, for the whole domain. **Network Monitor → By site visit** shows the same grouping for all traffic. The grouping is a best guess from timing: two sites loading at the same moment can share a card.
 
+## When a page stalls
+
+In Alert mode a page waits while Hush asks about each new server. Five things keep that short:
+
+- **Smart alerts** (Settings, on by default): if an app may use a site, servers of the same site go through without asking. `i.ytimg.com` and `googlevideo.com` count as part of `youtube.com`.
+- **Batch alerts**: the alert window asks once per page load ("Chrome wants 12 servers for youtube.com"), with **Allow all**, **Deny all** or **One by one**.
+- **Snooze**: right-click the menu bar icon → *Allow everything for 15 minutes*. Blocklists and your deny rules still apply. A banner shows when protection resumes.
+- **Learning**: *Learn for 24 hours* allows and records everything. Afterwards, review it under Alerts & Review → By site visit.
+- **Browser helper** (Settings → Browser helper, for Chrome, Brave, Edge, Arc and Vivaldi): it groups connections by the tab that made them, exactly, instead of by timing.
+
+## Network
+
+- **VPN kill switch:** *On untrusted Wi-Fi* or *Always* blocks the internet whenever no VPN tunnel is up.
+  - The local network and trusted network apps stay reachable, so add your VPN client (for example WARP) in Security Checkup.
+  - *Pause 5 minutes* lets you sign in to hotel or airport Wi-Fi.
+- **Trusted networks:** press *Trust this network* at home or work. Every other Wi-Fi network counts as untrusted, and joining one shows a notification.
+  - Choose a profile for each trusted network, and it switches on automatically there.
+- **Away mode:** while the screen is locked, new connections your rules do not allow are blocked silently.
+- **Country blocking:** no app may connect to servers located in the countries you tick. Locations are approximate.
+- **Data use:**
+  - an upload warning when one app sends more than a set amount within 10 minutes;
+  - daily limits per app, which notify you or block the app until midnight.
+
+## Notifications
+
+Choose them in Settings → Notifications:
+- An app goes online for the first time, with Gatekeeper's verdict on its signature.
+- Unusual uploads and data limits.
+- Blocked sites (adult, malware, phishing, your own rules; ads are not reported).
+- Protection switched off (the firewall, DNS protection or the background service).
+- Untrusted Wi-Fi and the kill switch.
+- The weekly privacy report.
+
+## Privacy Report
+
+**Privacy Report** covers the last 24 hours, 7 days or 30 days:
+- connections, blocks and data per app;
+- a **tracker score** (A to F) from the share of each app's lookups that go to advertising and tracking names;
+- apps that went online for the first time, with their signature check.
+
+**Export CSV…** saves the table.
+
+## Why was this blocked?
+
+Right-click a connection or a DNS lookup, or press **Why?** in the Inspector. Hush explains which rule, list, mode or protection decided, and offers the fix that fits. For example, *Always allow example.com* overrides a blocklist, and the kill switch points you to your VPN.
+
+## Undo and backups
+
+- **Undo** on the Rules page reverts the last rule change: a new rule, an edit, a deletion or an alert answer.
+- Hush also saves rules and settings once a day and keeps two weeks. Restore one from Settings → Automatic daily backups.
+
+## Shortcuts and Focus
+
+Hush understands `hush://` links, so a Shortcuts automation can change it when a Focus starts. For example: *Automation → Work Focus turns on → Open URLs → `hush://category/Social%20media/on`*.
+
+| Link | Does |
+|---|---|
+| `hush://mode/alert`, `/deny`, `/allow` | Switch mode |
+| `hush://profile/Work`, `hush://profile/none` | Switch profile |
+| `hush://snooze/15`, `hush://snooze/0` | Snooze for minutes, or resume |
+| `hush://learn/1440` | Learn for minutes |
+| `hush://category/Adult/on`, `/off` | Turn a blocklist category on or off |
+| `hush://open/network` | Show a page |
+
+## Leak test
+
+Security Checkup → **Run leak test** checks three things, using only Hush's own records:
+- that a fresh lookup reached Hush and went to your encrypted resolver;
+- that apps cannot reach DNS-over-HTTPS services by name;
+- that a plain HTTP connection to the internet is blocked.
+
+## Your data at rest
+
+- The database (history, rules, settings) is encrypted with SQLCipher (AES-256). Its key is kept in the System keychain.
+  - A copy of the folder, for example in a Time Machine backup, cannot be read without that key.
+  - An administrator of this Mac can still reach the key, so FileVault remains the main protection.
+- Daily backups contain rules and settings only, no history, and are not encrypted.
+
 ## Profiles
 
 Rules can belong to a profile; rules without one always apply. Profiles switch automatically by Wi-Fi network (needs Location access for Hush), router, or DNS domain. If no profile matches, the default rules apply.

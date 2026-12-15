@@ -1,6 +1,8 @@
 //! The Hush desktop app.
 
+pub mod browser;
 pub mod explain;
+pub mod leak;
 pub mod netwatch;
 pub mod notify;
 pub mod prefs;
@@ -10,6 +12,7 @@ pub mod setup;
 pub mod sites;
 pub mod store;
 pub mod tones;
+pub mod urlcmd;
 mod views;
 
 /// Starts the app (blocks until it quits).

@@ -198,6 +198,31 @@ Trusted network apps (VPN clients) skip step 2's bypass checks. While bypass pro
 
 **Honest limits.** Hush cannot hide which servers you reach from your network or provider; that needs a VPN tunnel. The Security Checkup says so and detects one. Hush's own data relies on root-only files plus FileVault, which the checkup verifies.
 
+### Temporary modes, kill switch and notices
+
+`hush-daemon/src/guard.rs` turns settings plus the moment (screen lock, Wi-Fi name, VPN tunnel from `route get default`) into:
+- the **effective mode**: snooze and learning act as *Silent: allow*, Away as *Silent: deny*, and the extension is told only the effective mode;
+- **built-in rules**: the high-priority kill switch with its exemptions, and quiet macOS services (an allow rule for the `macOS services` app group: Apple-signed programs in SIP-protected folders).
+
+The service re-evaluates both every 10 seconds and on lock or network changes, and sends what changed.
+
+Decisions made in a temporary mode are logged with their own reason (`Snooze`, `Learning`, `Away`, `Smart`), so "Why was this blocked?" can name it.
+
+**Notices** (`Event::Notice`) carry first connections, uploads, data limits, blocked sites, untrusted networks, the kill switch and the end of temporary modes. Each key is throttled. The app turns them into macOS notifications, according to the user's notification settings.
+
+**Usage** is read once a minute from the per-minute traffic table:
+- upload in the last 10 minutes;
+- use since local midnight, using the UTC offset from `date +%z`.
+
+**Undo** keeps the previous version of each rule touched by the last 50 changes. A daily JSON backup is written to `backups/`, and the newest 14 are kept.
+
+### Encryption at rest
+
+The database uses SQLCipher with Apple's CommonCrypto.
+- At start the service reads a 32-byte key from the System keychain (`xyz.shafik.hush.database`), or creates one there.
+- A plain database is encrypted once: export with `sqlcipher_export`, check the copy, replace the original.
+- If the key no longer opens the file, the file is renamed `hush.sqlite.unreadable-<time>`, a new database is created, and the newest daily backup is restored.
+
 ## 10. Fail-open (decision 7)
 
 Default **fail-open**: the extension allows when it has no rules yet, or the daemon has been gone for 30 s. Configurable.

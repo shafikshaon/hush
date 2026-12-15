@@ -12,6 +12,17 @@ const ICON: &[u8] = include_bytes!("../../assets/icon_128.png");
 /// What changed, newest first.
 pub const CHANGES: &[(&str, &[&str])] = &[
     (
+        "0.4.0",
+        &[
+            "Fewer stalls: smart alerts, one alert per page load, snooze, learning mode, and an exact per-tab browser helper",
+            "Network page: VPN kill switch, trusted Wi-Fi with per-network profiles, Away mode, country blocking, data limits and upload warnings",
+            "Notifications: new apps (with signature check), uploads, data limits, blocked sites, untrusted Wi-Fi, protection switched off, weekly report",
+            "Privacy Report with tracker scores per app; leak test in the Security Checkup; why-was-this-blocked explanations",
+            "Undo for rule changes and automatic daily backups; quiet macOS services; newly registered domain lists",
+            "Encrypted database (SQLCipher, key in the System keychain); live activity in the menu bar; hush:// links for Shortcuts and Focus",
+        ],
+    ),
+    (
         "0.3.1",
         &[
             "Red banner whenever macOS has the firewall switched off, with a Turn on button; Security Checkup checks the real filter state",

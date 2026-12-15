@@ -16,6 +16,7 @@
 | StevenBlack adult content | https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts | MIT |
 | AdGuard DNS filter | https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt | GPL-3.0 (data downloaded at run time, not shipped) |
 | Phishing Army | https://phishing.army/download/phishing_army_blocklist.txt | See "Usage & licensing" at https://phishing.army |
+| HaGeZi newly registered domains (7 days; 8 to 14 days) | https://cdn.jsdelivr.net/gh/hagezi/nrd@latest/domains/nrd7.txt, nrd14-8.txt | GPL-3.0 (https://github.com/hagezi/nrd; data downloaded at run time, not shipped) |
 
 Removed during development: URLhaus host file (requires an Auth-Key since October 2026).
 
@@ -25,7 +26,11 @@ Quad9, Cloudflare, Mullvad, AdGuard and AdGuard Family are public services used 
 
 ## Rust crates
 
-Every dependency is checked against an allowlist with `cargo deny check` (`deny.toml`): MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, MPL-2.0, Unicode-3.0. No GPL or LGPL crate is linked.
+Every dependency is checked against an allowlist with `cargo deny check` (`deny.toml`): MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, MPL-2.0, Unicode-3.0, blessing, WTFPL. No GPL or LGPL crate is linked.
+
+The database uses SQLCipher (BSD-3-Clause, Zetetic LLC), built from source by `libsqlite3-sys` with Apple's CommonCrypto for encryption. Its source package also carries SQLite (public domain, "blessing") and libtomcrypt (WTFPL/public domain), which is not compiled on macOS.
+
+The browser helper extension (`crates/hush-ui/assets/browser-helper`) is Hush's own code.
 
 406 crates are linked into Hush on macOS (build and runtime dependencies; test-only crates excluded).
 

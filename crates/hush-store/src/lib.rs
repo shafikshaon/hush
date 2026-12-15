@@ -30,9 +30,64 @@ pub enum StoreError {
     /// The database is newer than this build.
     #[error("database schema {0} is newer than this build supports")]
     TooNew(i64),
+    /// The encryption key does not open the database.
+    #[error("the database cannot be decrypted with this key")]
+    WrongKey,
+    /// A file operation failed.
+    #[error("file: {0}")]
+    Io(#[from] std::io::Error),
 }
 
 type Result<T> = std::result::Result<T, StoreError>;
+
+/// Whether the file at `path` is an unencrypted SQLite database.
+pub fn is_plaintext(path: &Path) -> bool {
+    use std::io::Read;
+    let mut header = [0u8; 16];
+    std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut header)).is_ok() && &header == b"SQLite format 3\0"
+}
+
+fn key_literal(key: &[u8; 32]) -> String {
+    let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+    format!("\"x'{hex}'\"")
+}
+
+fn open_with_key(path: &Path, key: &[u8; 32]) -> Result<Connection> {
+    let db = Connection::open(path)?;
+    db.execute_batch(&format!("PRAGMA key = {};", key_literal(key)))?;
+    // The key is only checked on first read.
+    db.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)).map_err(|_| StoreError::WrongKey)?;
+    Ok(db)
+}
+
+/// Encrypts a plain database in place: export to a new encrypted file, check
+/// it opens, then replace the original.
+pub fn encrypt_in_place(path: &Path, key: &[u8; 32]) -> Result<()> {
+    let tmp = path.with_extension("encrypting");
+    let _ = std::fs::remove_file(&tmp);
+    {
+        let plain = Connection::open(path)?;
+        plain.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        let version: i64 = plain.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let quoted = tmp.to_string_lossy().replace('\'', "''");
+        plain.execute_batch(&format!("ATTACH DATABASE '{quoted}' AS encrypted KEY {};", key_literal(key)))?;
+        plain.query_row("SELECT sqlcipher_export('encrypted')", [], |_| Ok(()))?;
+        plain.execute_batch(&format!("PRAGMA encrypted.user_version = {version}; DETACH DATABASE encrypted;"))?;
+    }
+    // The copy must open with the key and hold the same tables.
+    let tables = |db: &Connection| db.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0));
+    let want = tables(&Connection::open(path)?)?;
+    let got = tables(&open_with_key(&tmp, key)?)?;
+    if want != got {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(StoreError::WrongKey);
+    }
+    std::fs::rename(&tmp, path)?;
+    for ext in ["sqlite-wal", "sqlite-shm"] {
+        let _ = std::fs::remove_file(path.with_extension(ext));
+    }
+    Ok(())
+}
 
 /// Per-app traffic: (app, first seen, bytes in, bytes out, allowed, denied).
 pub type AppTraffic = (AppInfo, UnixTime, u64, u64, u64, u64);
@@ -169,6 +224,15 @@ impl Store {
     /// Opens (creating if needed) a database file.
     pub fn open(path: &Path) -> Result<Self> {
         Self::setup(Connection::open(path)?)
+    }
+
+    /// Opens a database encrypted with `key` (SQLCipher: AES-256, per page).
+    /// A database still in plain form is encrypted first, in place.
+    pub fn open_encrypted(path: &Path, key: &[u8; 32]) -> Result<Self> {
+        if is_plaintext(path) {
+            encrypt_in_place(path, key)?;
+        }
+        Self::setup(open_with_key(path, key)?)
     }
 
     /// A private in-memory database, for tests.

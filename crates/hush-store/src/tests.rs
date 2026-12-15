@@ -294,3 +294,44 @@ fn first_seen_and_app_reports() {
     let back = s.connections(&ConnectionQuery::default()).unwrap();
     assert_eq!(back.iter().find(|x| x.id == u64::try_from(id).unwrap()).unwrap().site.as_deref(), Some("youtube.com"));
 }
+
+#[test]
+fn encrypted_databases_migrate_and_need_the_key() {
+    let dir = std::env::temp_dir().join(format!("hush-encrypt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("hush.sqlite");
+    let key = [7u8; 32];
+    {
+        let s = Store::open(&path).unwrap();
+        s.insert_dns(&DnsRecord {
+            ts: 1,
+            app: Some("Safari".into()),
+            name: "secret.example".into(),
+            qtype: "A".into(),
+            rcode: "NOERROR".into(),
+            answers: vec![],
+            resolver: "x".into(),
+            millis: 1,
+            blocked: None,
+        })
+        .unwrap();
+    }
+    assert!(is_plaintext(&path));
+    let raw = std::fs::read(&path).unwrap();
+    assert!(raw.windows(14).any(|w| w == b"secret.example"), "plain before");
+    let s = Store::open_encrypted(&path, &key).unwrap();
+    assert_eq!(s.dns(&DnsQuery::default()).unwrap()[0].name, "secret.example", "data survives the migration");
+    drop(s);
+    assert!(!is_plaintext(&path));
+    let raw = std::fs::read(&path).unwrap();
+    assert!(!raw.windows(14).any(|w| w == b"secret.example"), "unreadable on disk");
+    assert!(matches!(Store::open_encrypted(&path, &[8u8; 32]), Err(StoreError::WrongKey)));
+    let s = Store::open_encrypted(&path, &key).unwrap();
+    assert_eq!(s.dns(&DnsQuery::default()).unwrap().len(), 1, "reopens");
+    // A new database starts encrypted.
+    let fresh = dir.join("new.sqlite");
+    Store::open_encrypted(&fresh, &key).unwrap();
+    assert!(!is_plaintext(&fresh));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

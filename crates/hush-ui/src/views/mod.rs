@@ -16,6 +16,7 @@ pub(crate) mod menu;
 pub mod monitor;
 mod network;
 mod profiles;
+mod reports;
 pub(crate) mod rules;
 mod security;
 mod settings;
@@ -85,6 +86,7 @@ pub fn launch() {
         )
         .with_custom_head(format!("<meta charset=\"utf-8\"><style>{CSS}</style>"))
         .with_disable_context_menu(true)
+        .with_custom_event_handler(|event, _| on_event(event))
         // Hush keeps running in the menu bar when the window is closed.
         .with_close_behaviour(WindowCloseBehaviour::WindowHides);
     dioxus::LaunchBuilder::desktop().with_cfg(cfg).launch(App);
@@ -131,19 +133,96 @@ pub(crate) enum Command {
     Temporary(bool, u64),
     /// Quit the app (protection continues: the service and extension keep running).
     Quit,
+    /// A `hush://` link (Shortcuts, Focus automations).
+    Link(crate::urlcmd::UrlAction),
 }
 
 thread_local! {
     static COMMANDS: std::cell::RefCell<Option<tokio::sync::mpsc::UnboundedSender<Command>>> = const { std::cell::RefCell::new(None) };
+    /// Commands sent before the main window was ready (a link that launched the app).
+    static EARLY: std::cell::RefCell<Vec<Command>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Sends a command to the main window.
 pub(crate) fn command(c: Command) {
-    COMMANDS.with(|x| {
-        if let Some(tx) = x.borrow().as_ref() {
+    COMMANDS.with(|x| match x.borrow().as_ref() {
+        Some(tx) => {
             let _ = tx.send(c);
         }
+        None => EARLY.with(|e| e.borrow_mut().push(c)),
     });
+}
+
+/// Handles `hush://` links opened while Hush runs or that launched it.
+fn on_event<T>(event: &dioxus::desktop::tao::event::Event<'_, T>) {
+    if let dioxus::desktop::tao::event::Event::Opened { urls } = event {
+        for url in urls {
+            match crate::urlcmd::parse(url.as_str()) {
+                Ok(action) => command(Command::Link(action)),
+                Err(e) => tracing::warn!(%url, %e, "ignored link"),
+            }
+        }
+    }
+}
+
+/// Carries out a link.
+async fn follow_link(s: &Store, action: crate::urlcmd::UrlAction, mut page: Signal<Page>, menu: menu::Menu) -> Result<(), String> {
+    use crate::urlcmd::UrlAction;
+    use hush_ipc::{Request, Response};
+    let check = |r: Response| match r {
+        Response::Error(e) => Err(e),
+        _ => Ok(()),
+    };
+    match action {
+        UrlAction::Mode(m) => check(s.call(Request::SetMode(m)).await),
+        UrlAction::Profile(None) => check(s.call(Request::SetProfile(None)).await),
+        UrlAction::Profile(Some(name)) => {
+            let Response::Profiles(list) = s.call(Request::ListProfiles).await else { return Err("could not read profiles".into()) };
+            let p = list.iter().find(|p| p.name.eq_ignore_ascii_case(&name)).ok_or(format!("no profile named \"{name}\""))?;
+            check(s.call(Request::SetProfile(Some(p.id))).await)
+        }
+        UrlAction::Snooze(m) => {
+            set_temporary(s, false, m, menu);
+            Ok(())
+        }
+        UrlAction::Learn(m) => {
+            set_temporary(s, true, m, menu);
+            Ok(())
+        }
+        UrlAction::Category(cat, on) => {
+            let Response::Blocklists(lists) = s.call(Request::ListBlocklists).await else { return Err("could not read blocklists".into()) };
+            let matching: Vec<_> = lists.into_iter().filter(|l| l.category.eq_ignore_ascii_case(&cat)).collect();
+            if matching.is_empty() {
+                return Err(format!("no blocklist category \"{cat}\""));
+            }
+            for mut l in matching {
+                l.enabled = on;
+                check(s.call(Request::PutBlocklist(l)).await)?;
+            }
+            if on {
+                network::update_settings(s, |st| st.dns.filtering = true).await?;
+            }
+            Ok(())
+        }
+        UrlAction::Open(name) => {
+            let p = match name.as_str() {
+                "monitor" => Page::Monitor,
+                "alerts" => Page::Alerts,
+                "rules" => Page::Rules,
+                "blocklists" => Page::Blocklists,
+                "dns" => Page::Dns,
+                "network" => Page::Network,
+                "report" | "reports" => Page::Reports,
+                "profiles" => Page::Profiles,
+                "settings" => Page::Settings,
+                "about" => Page::About,
+                _ => Page::Security,
+            };
+            page.set(p);
+            show_main_window();
+            Ok(())
+        }
+    }
 }
 
 /// Whether macOS has Hush's content filter switched on (None until known).
@@ -260,6 +339,7 @@ pub(crate) enum Page {
     Profiles,
     Settings,
     Network,
+    Reports,
     Setup,
     About,
 }
@@ -339,6 +419,35 @@ fn use_background() {
                         }
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                }
+            }
+        });
+    }
+    // Weekly privacy report notification.
+    {
+        let s = s.clone();
+        use_future(move || {
+            let s = s.clone();
+            async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+                    let mut prefs = crate::prefs::load();
+                    let t = now();
+                    if t.saturating_sub(prefs.last_weekly_report) < 7 * 86_400 || !s.data().connected {
+                        continue;
+                    }
+                    let wanted = matches!(s.call(hush_ipc::Request::GetSettings).await, hush_ipc::Response::Settings(st) if st.notifications.weekly_report);
+                    if prefs.last_weekly_report == 0 {
+                        // First run: start counting from now, report next week.
+                        prefs.last_weekly_report = t;
+                        crate::prefs::save(&prefs);
+                        continue;
+                    }
+                    if wanted && let hush_ipc::Response::AppReport(rows) = s.call(hush_ipc::Request::AppReport(t - 7 * 86_400)).await {
+                        crate::notify::post("hush-weekly", "Your weekly privacy report", &reports::weekly_summary(&rows));
+                    }
+                    prefs.last_weekly_report = t;
+                    crate::prefs::save(&prefs);
                 }
             }
         });
@@ -442,6 +551,9 @@ fn App() -> Element {
             let s = s.clone();
             async move {
                 let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                for c in EARLY.with(|e| std::mem::take(&mut *e.borrow_mut())) {
+                    let _ = tx.send(c);
+                }
                 COMMANDS.with(|x| *x.borrow_mut() = Some(tx));
                 while let Some(c) = rx.recv().await {
                     match c {
@@ -455,6 +567,13 @@ fn App() -> Element {
                             }
                         }
                         Command::Temporary(learning, minutes) => set_temporary(&s, learning, minutes, menu),
+                        Command::Link(action) => {
+                            let label = format!("{action:?}");
+                            match follow_link(&s, action, page, menu).await {
+                                Ok(()) => tracing::info!(%label, "followed link"),
+                                Err(e) => menu.toast(format!("Link failed: {e}")),
+                            }
+                        }
                         Command::Quit => std::process::exit(0),
                     }
                 }
@@ -504,6 +623,7 @@ fn App() -> Element {
                 {nav(Page::Blocklists, "Blocklists", 0)}
                 {nav(Page::Dns, "DNS Protection", 0)}
                 {nav(Page::Network, "Network", 0)}
+                {nav(Page::Reports, "Privacy Report", 0)}
                 {nav(Page::Profiles, "Profiles", 0)}
                 {nav(Page::Settings, "Settings", 0)}
                 {nav(Page::Setup, "Setup", usize::from(setup_needed))}
@@ -560,6 +680,7 @@ fn App() -> Element {
                     Page::Blocklists => rsx! { blocklists::Blocklists {} },
                     Page::Dns => rsx! { dns::Dns {} },
                     Page::Network => rsx! { network::Network {} },
+                    Page::Reports => rsx! { reports::Reports {} },
                     Page::Profiles => rsx! { profiles::Profiles {} },
                     Page::Settings => rsx! { settings::Settings {} },
                     Page::Setup => setup_view(),
