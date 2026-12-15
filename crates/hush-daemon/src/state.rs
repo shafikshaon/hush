@@ -36,6 +36,8 @@ pub enum Effect {
     RefreshList(BlocklistInfo),
     /// Download a subscribed rule group, then call [`Daemon::group_refreshed`].
     RefreshGroup(RuleGroupInfo),
+    /// Compute the networks of these countries, then call [`Daemon::countries_built`].
+    BuildCountries(Vec<String>),
 }
 
 /// OS facts the daemon needs, injectable for tests.
@@ -46,7 +48,21 @@ pub struct Platform {
     pub process_alive: Box<dyn Fn(u32) -> bool + Send>,
     /// Current resolvers and attached networks.
     pub network: Box<dyn Fn() -> NetworkContext + Send>,
+    /// Seconds east of UTC for local time (for "today" in data limits).
+    pub utc_offset: i64,
 }
+
+/// One undoable rule change: the rules' previous versions (None: did not exist).
+#[derive(Debug, Clone)]
+struct UndoStep {
+    label: String,
+    before: Vec<(RuleId, Option<RuleRecord>)>,
+}
+
+/// Most undo steps kept.
+const MAX_UNDO: usize = 50;
+/// Daily backups kept.
+const MAX_BACKUPS: usize = 14;
 
 #[derive(Debug)]
 struct Flow {
@@ -103,6 +119,17 @@ pub struct Daemon {
     last_rollup: UnixTime,
     last_retention: UnixTime,
     last_slow_tick: UnixTime,
+    locked: bool,
+    ssid: Option<String>,
+    applied: (FilterMode, Option<crate::guard::Temporary>, bool),
+    undo: Vec<UndoStep>,
+    backups_dir: PathBuf,
+    last_backup_day: u64,
+    last_usage_check: UnixTime,
+    /// Notices already sent, by key, to avoid repeats.
+    noticed: HashMap<String, UnixTime>,
+    learned: usize,
+    browser_visits: HashMap<String, (String, UnixTime)>,
 }
 
 fn verdict_of(outcome: &FlowOutcome) -> (Verdict, DecidedBy) {
@@ -152,7 +179,7 @@ fn alert_key(e: &ConnectionEvent, app: &ProcessIdentity) -> String {
 }
 
 /// Rule IDs at or above this are built in (not stored, not editable).
-pub const BUILTIN_RULE_IDS: u64 = u64::MAX - 1000;
+pub const BUILTIN_RULE_IDS: u64 = hush_core::builtin::FIRST;
 
 /// While bypass protection is on: no app may reach DNS over TLS or QUIC
 /// (port 853) or public resolvers over HTTPS.
@@ -161,9 +188,9 @@ pub fn bypass_rules(dns: &hush_core::DnsSettings) -> Vec<Rule> {
         return Vec::new();
     }
     let resolvers: Vec<IpNet> = hush_dns::policy::PUBLIC_RESOLVERS.iter().filter_map(|a| a.parse().ok()).collect();
-    let mut dot = Rule::new(u64::MAX, Action::Deny, RemoteMatcher::Any);
+    let mut dot = Rule::new(crate::guard::ids::BYPASS_DOT, Action::Deny, RemoteMatcher::Any);
     dot.ports = PortRange::single(853);
-    let mut doh = Rule::new(u64::MAX - 1, Action::Deny, RemoteMatcher::Addresses(resolvers));
+    let mut doh = Rule::new(crate::guard::ids::BYPASS_DOH, Action::Deny, RemoteMatcher::Addresses(resolvers));
     doh.ports = PortRange::single(443);
     vec![dot, doh]
 }
@@ -180,7 +207,7 @@ pub fn plaintext_rules(settings: &Settings) -> Vec<Rule> {
     }
     let mut out = Vec::new();
     for (i, (port, _)) in PLAINTEXT_PORTS.iter().enumerate() {
-        let base = u64::MAX - 10 - 2 * i as u64;
+        let base = crate::guard::ids::PLAINTEXT_FIRST - 2 * i as u64;
         let mut deny = Rule::new(base, Action::Deny, RemoteMatcher::Any);
         deny.ports = PortRange::single(*port);
         let mut local = Rule::new(base - 1, Action::Allow, RemoteMatcher::LocalNetwork);
@@ -188,7 +215,8 @@ pub fn plaintext_rules(settings: &Settings) -> Vec<Rule> {
         out.push(deny);
         out.push(local);
     }
-    let mut captive = Rule::new(u64::MAX - 30, Action::Allow, RemoteMatcher::Hosts(vec!["captive.apple.com".into()]));
+    let mut captive =
+        Rule::new(crate::guard::ids::PLAINTEXT_FIRST - 20, Action::Allow, RemoteMatcher::Hosts(vec!["captive.apple.com".into()]));
     captive.ports = PortRange::single(80);
     out.push(captive);
     out
@@ -196,12 +224,15 @@ pub fn plaintext_rules(settings: &Settings) -> Vec<Rule> {
 
 /// Built-in rules, plus allow rules that mirror every built-in deny for each
 /// trusted app: same server and port, but a specific program, so they win by
-/// precedence (step 5) without opening anything else.
-pub fn builtin_rules(settings: &Settings) -> Vec<Rule> {
+/// precedence (step 5) without opening anything else. The kill switch has its
+/// own exemptions (it is high priority).
+pub fn builtin_rules(settings: &Settings, kill_switch: bool) -> Vec<Rule> {
     let mut rules = bypass_rules(&settings.dns);
     rules.extend(plaintext_rules(settings));
     let denies: Vec<Rule> = rules.iter().filter(|r| r.action == Action::Deny).cloned().collect();
-    let mut next = u64::MAX - 40;
+    rules.extend(crate::guard::kill_switch_rules(settings, kill_switch));
+    rules.extend(crate::guard::quiet_rules(settings));
+    let mut next = crate::guard::ids::TRUSTED_FIRST;
     for app in &settings.dns.trusted_apps {
         for d in &denies {
             let mut allow = d.clone();
@@ -238,6 +269,9 @@ pub fn is_mutating(r: &Request) -> bool {
             | Request::Backup
             | Request::Explain(_)
             | Request::DnsStats(_)
+            | Request::ListBackups
+            | Request::AppReport(_)
+            | Request::BrowserVisits(_)
     )
 }
 
@@ -261,6 +295,7 @@ impl Daemon {
         }
         store.close_all_connections().map_err(e)?;
         let network = (platform.network)();
+        let backups_dir = lists_dir.with_file_name("backups");
         let mut d = Daemon {
             settings: store.settings().map_err(e)?,
             rules: store.rules().map_err(e)?,
@@ -293,6 +328,16 @@ impl Daemon {
             last_rollup: now,
             last_retention: 0,
             last_slow_tick: 0,
+            locked: false,
+            ssid: None,
+            applied: (FilterMode::Alert, None, false),
+            undo: Vec::new(),
+            backups_dir,
+            last_backup_day: now / 86_400,
+            last_usage_check: now,
+            noticed: HashMap::new(),
+            learned: 0,
+            browser_visits: HashMap::new(),
         };
         for info in d.lists.clone() {
             if let Some(parsed) = hush_blocklists::load(&d.lists_dir, &info) {
@@ -301,6 +346,9 @@ impl Daemon {
             }
         }
         d.expire_rules(now);
+        let sit = d.situation(now);
+        let (mode, temp) = crate::guard::effective_mode(&d.settings, &sit);
+        d.applied = (mode, temp, crate::guard::kill_switch_active(&d.settings, &sit));
         d.rebuild_engine();
         Ok(d)
     }
@@ -336,7 +384,7 @@ impl Daemon {
     /// The rule set the extension enforces. Blocklists carry no entries.
     fn rule_set(&self) -> RuleSet {
         let mut rules: Vec<Rule> = self.rules.iter().map(|r| r.rule.clone()).collect();
-        rules.extend(builtin_rules(&self.settings));
+        rules.extend(builtin_rules(&self.settings, self.applied.2));
         RuleSet {
             rules,
             rule_groups: self.rule_groups.iter().map(|g| RuleGroup { id: g.id, enabled: g.enabled }).collect(),
@@ -403,9 +451,52 @@ impl Daemon {
         out
     }
 
+    /// The moment, as the guard sees it.
+    fn situation(&self, now: UnixTime) -> crate::guard::Situation {
+        crate::guard::Situation { now, locked: self.locked, ssid: self.ssid.clone(), tunnel: self.network.tunnel.clone() }
+    }
+
+    /// Re-evaluates temporary modes and the kill switch; sends what changed.
+    fn refresh_guard(&mut self, now: UnixTime) -> Vec<Effect> {
+        let sit = self.situation(now);
+        let (mode, temp) = crate::guard::effective_mode(&self.settings, &sit);
+        let kill = crate::guard::kill_switch_active(&self.settings, &sit);
+        let before = self.applied;
+        if (mode, temp, kill) == before {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        // A temporary mode that just ended.
+        if let Some(old) = before.1
+            && temp != Some(old)
+            && old != crate::guard::Temporary::Away
+        {
+            let (field, name) = match old {
+                crate::guard::Temporary::Snooze => (&mut self.settings.snooze_until, "Snooze"),
+                _ => (&mut self.settings.learning_until, "Learning"),
+            };
+            if field.is_some_and(|t| t <= now) {
+                *field = None;
+                if let Err(e) = self.store.put_settings(&self.settings) {
+                    tracing::warn!(%e, "could not save settings");
+                }
+            }
+            let recorded = if name == "Learning" { std::mem::take(&mut self.learned) } else { 0 };
+            out.push(Effect::Event(Event::Notice(Box::new(hush_ipc::Notice::TemporaryModeEnded { mode: name.into(), recorded }))));
+        }
+        self.applied = (mode, temp, kill);
+        out.extend(self.config_effects());
+        out.extend(self.settle_pending_for_mode(now));
+        if kill != before.2 {
+            out.extend(self.publish());
+            out.push(Effect::Event(Event::Notice(Box::new(hush_ipc::Notice::KillSwitch { active: kill }))));
+        }
+        out
+    }
+
     fn config_effects(&self) -> Vec<Effect> {
         vec![
-            Effect::ToExt(DaemonToExt::Config { mode: self.settings.mode, fail_open: self.settings.fail_open }),
+            Effect::ToExt(DaemonToExt::Config { mode: self.applied.0, fail_open: self.settings.fail_open }),
             Effect::ToExt(DaemonToExt::Dns(self.settings.dns.clone())),
             Effect::Event(Event::Status(Box::new(self.status()))),
             // Pages that show settings reload on this.
@@ -454,7 +545,23 @@ impl Daemon {
                 if let Err(e) = self.store.insert_dns(&record) {
                     tracing::warn!(%e, "dns log write failed");
                 }
-                vec![Effect::Event(Event::Dns(Box::new(record)))]
+                let mut out = Vec::new();
+                // Tell the user about sites blocked for a reason they chose,
+                // not about every ad or tracker (that would be constant).
+                if let Some(reason) = record.blocked.clone()
+                    && !extra::TRACKER_CATEGORIES.contains(&reason.as_str())
+                    && !matches!(reason.as_str(), "SafeSearch" | "YouTube Restricted Mode" | "Bypass protection")
+                {
+                    let site = hush_core::name::registrable_domain(record.name.trim_end_matches('.'));
+                    out.extend(self.notice_once(
+                        &format!("blocked:{site}"),
+                        now,
+                        600,
+                        hush_ipc::Notice::Blocked { app: record.app.clone(), name: site, reason },
+                    ));
+                }
+                out.push(Effect::Event(Event::Dns(Box::new(record))));
+                out
             }
             ExtToDaemon::ResolverMetrics(m) => {
                 self.resolver_metrics = m;
@@ -479,7 +586,24 @@ impl Daemon {
 
     fn new_flow(&mut self, info: FlowInfo, outcome: FlowOutcome, now: UnixTime) -> Vec<Effect> {
         self.count("flows");
-        let (verdict, decided_by) = verdict_of(&outcome);
+        let (verdict, mut decided_by) = verdict_of(&outcome);
+        if matches!(outcome, FlowOutcome::Silent(_)) {
+            decided_by = match self.applied.1 {
+                Some(crate::guard::Temporary::Snooze) => DecidedBy::Snooze,
+                Some(crate::guard::Temporary::Learning) => {
+                    self.learned += 1;
+                    DecidedBy::Learning
+                }
+                Some(crate::guard::Temporary::Away) => DecidedBy::Away,
+                None => decided_by,
+            };
+        }
+        let site = info
+            .hostname
+            .as_deref()
+            .and_then(|h| self.browser_visits.get(&h.to_ascii_lowercase()))
+            .filter(|(_, t)| now.saturating_sub(*t) < 60)
+            .map(|(s, _)| s.clone());
         let event = ConnectionEvent {
             id: 0,
             ts: if info.ts == 0 { now } else { info.ts },
@@ -498,17 +622,18 @@ impl Daemon {
             bytes_out: 0,
             open: true,
             location: self.geo.lookup(info.remote.ip()),
+            site,
         };
-        let ids = self.store.app_id(&event.app).and_then(|a| {
+        let ids = self.store.app_id_first(&event.app, now).and_then(|(a, first)| {
             let r = self.store.remote_id(event.hostname.as_deref(), event.remote_ip, &event.location)?;
             let row = self.store.insert_connection(&event, a, r)?;
-            Ok((a, r, row))
+            Ok((a, r, row, first))
         });
-        let (app_id, remote_id, row) = match ids {
+        let (app_id, remote_id, row, first) = match ids {
             Ok(x) => x,
             Err(e) => {
                 tracing::error!(%e, "connection log write failed");
-                (0, 0, 0)
+                (0, 0, 0, false)
             }
         };
         let mut event = event;
@@ -543,8 +668,24 @@ impl Daemon {
         let flow_id = info.flow_id;
         let app = info.app.identity.clone();
         let helper = info.helper.as_ref().map(|h| h.identity.clone());
+        if first && event.direction == Direction::Outgoing {
+            let server = event.hostname.clone().unwrap_or_else(|| event.remote_ip.to_string());
+            out.push(Effect::Event(Event::Notice(Box::new(hush_ipc::Notice::FirstConnection { app: event.app.clone(), server }))));
+        }
         out.push(Effect::Event(Event::Connection(Box::new(event.clone()))));
         self.flows.insert(flow_id, Flow { row, app_id, remote_id, info, event: event.clone(), rule });
+        // Smart alerts: a server of a site this app is already allowed to use.
+        let smart = matches!(outcome, FlowOutcome::Paused) && self.settings.smart_alerts && event.direction == Direction::Outgoing;
+        if let Some(r) =
+            smart.then(|| event.hostname.as_deref().and_then(|h| crate::guard::smart_match(&self.rules, &app, h, now))).flatten()
+        {
+            let _ = r;
+            out.extend(self.settle_flow(flow_id, Action::Allow, DecidedBy::Smart, now));
+            let event = self.flows.get(&flow_id).map_or(event, |f| f.event.clone());
+            out.extend(self.add_alert(flow_id, event, app, helper, false, now));
+            self.count("smart_allowed");
+            return out;
+        }
         match outcome {
             FlowOutcome::Paused => out.extend(self.add_alert(flow_id, event, app, helper, true, now)),
             FlowOutcome::Silent(_) | FlowOutcome::Fallback(_) => out.extend(self.add_alert(flow_id, event, app, helper, false, now)),
@@ -635,7 +776,7 @@ impl Daemon {
     /// Leaving Alert mode: settles everything waiting the way the new mode
     /// would have, and keeps the alerts for review.
     fn settle_pending_for_mode(&mut self, now: UnixTime) -> Vec<Effect> {
-        let action = match self.settings.mode {
+        let action = match self.applied.0 {
             FilterMode::Alert => return Vec::new(),
             FilterMode::SilentAllow => Action::Allow,
             FilterMode::SilentDeny => Action::Deny,
@@ -784,6 +925,7 @@ impl Daemon {
             if let Err(e) = self.store.put_rule(&mut rec) {
                 return (Response::Error(e.to_string()), Vec::new());
             }
+            self.push_undo("Alert answer", vec![(rec.rule.id, None)]);
             self.rules.push(rec.clone());
             created = Some(rec);
             out.extend(self.publish());
@@ -862,6 +1004,19 @@ impl Daemon {
             dns_enabled: self.settings.dns.enabled,
             resolvers: self.resolver_metrics.clone(),
             started: self.started,
+            guard: {
+                let sit = self.situation(self.last_slow_tick.max(self.started));
+                hush_ipc::GuardState {
+                    snooze_until: self.settings.snooze_until,
+                    learning_until: self.settings.learning_until,
+                    away: self.applied.1 == Some(crate::guard::Temporary::Away),
+                    kill_switch_active: self.applied.2,
+                    network: self.ssid.clone(),
+                    untrusted_network: crate::guard::untrusted_network(&self.settings, &sit),
+                    vpn: self.network.tunnel.clone(),
+                }
+            },
+            undo: self.undo_label(),
         }
     }
 
@@ -898,21 +1053,47 @@ impl Daemon {
                     return (Response::Error("unknown profile".into()), Vec::new());
                 }
                 tryr!(self.store.put_settings(&s));
-                let profile_changed = s.profile != self.settings.profile;
+                let lists_changed = s.blocked_countries != self.settings.blocked_countries;
                 self.settings = s;
-                let mut out = self.config_effects();
-                out.extend(self.settle_pending_for_mode(now));
-                if profile_changed {
-                    out.extend(self.publish());
+                // Built-in rules depend on settings (bypass, unencrypted, kill
+                // switch, quiet services, trusted apps): always republish.
+                let mut out = self.reapply(now);
+                out.extend(self.publish());
+                if lists_changed {
+                    out.extend(self.country_effects());
                 }
                 (Response::Ok, out)
             }
             Request::SetMode(m) => {
                 self.settings.mode = m;
                 tryr!(self.store.put_settings(&self.settings));
-                let mut out = self.config_effects();
-                out.extend(self.settle_pending_for_mode(now));
-                (Response::Ok, out)
+                (Response::Ok, self.reapply(now))
+            }
+            Request::SetLocked(locked) => {
+                self.locked = locked;
+                (Response::Ok, self.refresh_guard(now))
+            }
+            Request::Undo => self.undo(now),
+            Request::ListBackups => (Response::Backups(self.list_backups()), Vec::new()),
+            Request::RestoreBackup(name) => {
+                if name.contains('/') || !name.ends_with(".json") {
+                    return (Response::Error("not a backup name".into()), Vec::new());
+                }
+                match std::fs::read_to_string(self.backups_dir.join(&name)) {
+                    Ok(text) => self.handle_request(Request::Restore(text), now),
+                    Err(e) => (Response::Error(format!("could not read {name}: {e}")), Vec::new()),
+                }
+            }
+            Request::AppReport(since) => match self.app_report(since, now) {
+                Ok(rows) => (Response::AppReport(rows), Vec::new()),
+                Err(e) => Self::store_err(e),
+            },
+            Request::BrowserVisits(visits) => {
+                for v in visits {
+                    self.browser_visits.insert(v.host.to_ascii_lowercase(), (v.site, v.ts.max(now.saturating_sub(5))));
+                }
+                self.browser_visits.retain(|_, (_, t)| now.saturating_sub(*t) < 120);
+                (Response::Ok, Vec::new())
             }
             Request::SetProfile(p) => self.set_profile(p),
             Request::ListRules => (Response::Rules(self.rules.clone()), Vec::new()),
@@ -932,7 +1113,9 @@ impl Daemon {
                 if let Lifetime::Until(t) = rec.meta.lifetime {
                     rec.rule.expires_at = Some(t);
                 }
+                let before = self.rules.iter().find(|r| r.rule.id == rec.rule.id).cloned();
                 tryr!(self.store.put_rule(&mut rec));
+                self.push_undo(if before.is_some() { "Change rule" } else { "New rule" }, vec![(rec.rule.id, before)]);
                 match self.rules.iter_mut().find(|r| r.rule.id == rec.rule.id) {
                     Some(r) => *r = rec.clone(),
                     None => self.rules.push(rec.clone()),
@@ -942,7 +1125,11 @@ impl Daemon {
                 (Response::Rule(Box::new(rec)), out)
             }
             Request::DeleteRules(ids) => {
+                let before: Vec<(RuleId, Option<RuleRecord>)> =
+                    self.rules.iter().filter(|r| ids.contains(&r.rule.id)).map(|r| (r.rule.id, Some(r.clone()))).collect();
                 tryr!(self.store.delete_rules(&ids));
+                let label = if before.len() == 1 { "Delete rule".to_owned() } else { format!("Delete {} rules", before.len()) };
+                self.push_undo(&label, before);
                 self.rules.retain(|r| !ids.contains(&r.rule.id));
                 (Response::Ok, self.publish())
             }
@@ -1017,7 +1204,7 @@ impl Daemon {
                 out.push(Effect::Event(Event::Status(Box::new(self.status()))));
                 (Response::Ok, out)
             }
-            Request::NetworkChanged(info) => self.network_changed(&info),
+            Request::NetworkChanged(info) => self.network_changed(&info, now),
             Request::ListBlocklists => (Response::Blocklists(self.lists.clone()), Vec::new()),
             Request::PutBlocklist(mut l) => {
                 if l.url.as_ref().is_some_and(|u| !u.starts_with("https://")) {
@@ -1156,7 +1343,26 @@ impl Daemon {
         (Response::Ok, out)
     }
 
-    fn network_changed(&mut self, info: &NetworkInfo) -> (Response, Vec<Effect>) {
+    fn network_changed(&mut self, info: &NetworkInfo, now: UnixTime) -> (Response, Vec<Effect>) {
+        let mut out = Vec::new();
+        if info.ssid != self.ssid {
+            self.ssid = info.ssid.clone();
+            out.extend(self.refresh_guard(now));
+            let sit = self.situation(now);
+            if let Some(ssid) = info.ssid.clone()
+                && crate::guard::untrusted_network(&self.settings, &sit)
+            {
+                let kill_switch = crate::guard::kill_switch_active(&self.settings, &sit);
+                out.extend(self.notice_once(&format!("net:{ssid}"), now, 1800, hush_ipc::Notice::UntrustedNetwork { ssid, kill_switch }));
+            }
+            out.push(Effect::Event(Event::Status(Box::new(self.status()))));
+        }
+        let (resp, more) = self.switch_profile_for(info);
+        out.extend(more);
+        (resp, out)
+    }
+
+    fn switch_profile_for(&mut self, info: &NetworkInfo) -> (Response, Vec<Effect>) {
         if !self.settings.auto_switch_profiles || self.profiles.iter().all(|p| p.triggers.is_empty()) {
             return (Response::Ok, Vec::new());
         }
@@ -1436,12 +1642,24 @@ impl Daemon {
         let mut republish = self.expire_rules(now);
         let network = (self.platform.network)();
         if network != self.network {
+            let tunnel_changed = network.tunnel != self.network.tunnel;
             self.network = network;
             republish = true;
+            if tunnel_changed {
+                out.push(Effect::Event(Event::Status(Box::new(self.status()))));
+            }
         }
+        // Temporary modes ending, the kill switch following the VPN.
+        let guard = self.refresh_guard(now);
+        if guard.iter().any(|e| matches!(e, Effect::ToExt(DaemonToExt::Chunk { .. }))) {
+            republish = false;
+        }
+        out.extend(guard);
         if republish {
             out.extend(self.publish());
         }
+        out.extend(self.check_usage(now));
+        out.extend(self.daily_backup(now));
         for l in self.lists.clone() {
             let key = format!("list{}", l.id.0);
             if l.enabled && hush_blocklists::is_due(&l, now) && !self.refreshing.contains(&key) {
@@ -1494,6 +1712,9 @@ impl Daemon {
         self.app_groups.iter().find(|g| g.group.id == id).map(|g| &g.group)
     }
 }
+
+mod extra;
+pub use extra::{COUNTRY_CATEGORY, DATA_LIMIT_NOTE, local_midnight};
 
 #[cfg(test)]
 mod tests;

@@ -44,6 +44,7 @@ enum CoreMsg {
     ListDone(Box<BlocklistInfo>, Result<Option<hush_blocklists::Parsed>, String>),
     GroupDone(RuleGroupId, Result<Option<(String, Option<String>)>, String>),
     Geo(Box<dyn GeoLookup>),
+    CountriesDone(Vec<String>, Result<Vec<hush_core::net::IpNet>, String>),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -65,12 +66,54 @@ fn platform() -> Platform {
         Platform {
             boot_time: sys::boot_time().unwrap_or(0),
             process_alive: Box::new(sys::process_alive),
-            network: Box::new(|| hush_core::net::NetworkContext { dns_servers: sys::dns_servers(), local_networks: sys::local_networks() }),
+            network: Box::new(|| hush_core::net::NetworkContext {
+                dns_servers: sys::dns_servers(),
+                local_networks: sys::local_networks(),
+                tunnel: sys::default_tunnel(),
+            }),
+            utc_offset: utc_offset(),
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        Platform { boot_time: 0, process_alive: Box::new(|_| true), network: Box::new(hush_core::net::NetworkContext::default) }
+        Platform {
+            boot_time: 0,
+            process_alive: Box::new(|_| true),
+            network: Box::new(hush_core::net::NetworkContext::default),
+            utc_offset: 0,
+        }
+    }
+}
+
+/// Seconds east of UTC for local time, from `date +%z` (e.g. "+0600").
+fn utc_offset() -> i64 {
+    let out = std::process::Command::new("/bin/date").arg("+%z").output().ok();
+    let text = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
+    parse_utc_offset(&text)
+}
+
+/// Parses "+0600" / "-0330".
+pub fn parse_utc_offset(text: &str) -> i64 {
+    let (sign, digits) = match text.as_bytes().first() {
+        Some(b'-') => (-1, &text[1..]),
+        Some(b'+') => (1, &text[1..]),
+        _ => return 0,
+    };
+    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return 0;
+    }
+    let h: i64 = digits[..2].parse().unwrap_or(0);
+    let m: i64 = digits[2..].parse().unwrap_or(0);
+    sign * (h * 3600 + m * 60)
+}
+
+#[cfg(test)]
+mod offset_tests {
+    #[test]
+    fn parses_offsets() {
+        assert_eq!(super::parse_utc_offset("+0600"), 6 * 3600);
+        assert_eq!(super::parse_utc_offset("-0330"), -(3 * 3600 + 1800));
+        assert_eq!(super::parse_utc_offset("garbage"), 0);
     }
 }
 
@@ -249,6 +292,7 @@ fn core_loop(
                 d.set_geo(g);
                 Vec::new()
             }
+            CoreMsg::CountriesDone(codes, result) => d.countries_built(codes, result, t),
             CoreMsg::Shutdown(done) => {
                 d.flush(t);
                 let _ = done.send(());
@@ -272,6 +316,20 @@ fn core_loop(
                         let mut info = info;
                         let result = hush_blocklists::refresh(&dir, &mut info, now()).map_err(|e| e.to_string());
                         let _ = tx.send(CoreMsg::ListDone(Box::new(info), result));
+                    });
+                }
+                Effect::BuildCountries(codes) => {
+                    let tx = tx.clone();
+                    let geo = lists_dir.parent().map(geo_path).unwrap_or_default();
+                    handle.spawn_blocking(move || {
+                        let result = if codes.is_empty() {
+                            Ok(Vec::new())
+                        } else {
+                            hush_geoip::MmdbGeo::open(&geo)
+                                .map_err(|e| format!("the location database is not available yet ({e})"))
+                                .and_then(|g| g.networks_in(&codes))
+                        };
+                        let _ = tx.send(CoreMsg::CountriesDone(codes, result));
                     });
                 }
                 Effect::RefreshGroup(g) => {

@@ -101,3 +101,4 @@ button.small { padding: 2px 8px; font-size: 12px; }
 .about-head img { border-radius: 20px; }
 [data-menu] { cursor: context-menu; }
 .banner.bad { background: color-mix(in srgb, var(--deny) 15%, transparent); border-color: var(--deny); }
+.chip { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: 12px; padding: 1px 8px 1px 4px; margin: 2px; }

@@ -34,7 +34,10 @@ pub enum StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const SCHEMA_VERSION: i64 = 2;
+/// Per-app traffic: (app, first seen, bytes in, bytes out, allowed, denied).
+pub type AppTraffic = (AppInfo, UnixTime, u64, u64, u64, u64);
+
+const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -45,7 +48,7 @@ CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS blocklist(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS app(
     id INTEGER PRIMARY KEY, path TEXT NOT NULL, team TEXT NOT NULL DEFAULT '', signing_id TEXT NOT NULL DEFAULT '',
-    name TEXT NOT NULL, is_system INTEGER NOT NULL, UNIQUE(path, team, signing_id));
+    name TEXT NOT NULL, is_system INTEGER NOT NULL, first_seen INTEGER, UNIQUE(path, team, signing_id));
 CREATE TABLE IF NOT EXISTS remote(
     id INTEGER PRIMARY KEY, host TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL,
     country TEXT, city TEXT, lat REAL, lon REAL, UNIQUE(host, ip));
@@ -53,7 +56,7 @@ CREATE TABLE IF NOT EXISTS connection(
     id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, app_id INTEGER NOT NULL, helper_path TEXT, remote_id INTEGER NOT NULL,
     direction INTEGER NOT NULL, protocol INTEGER NOT NULL, remote_port INTEGER NOT NULL, local_port INTEGER NOT NULL,
     verdict INTEGER NOT NULL, decided TEXT NOT NULL, host_source TEXT, bytes_in INTEGER NOT NULL, bytes_out INTEGER NOT NULL,
-    pid INTEGER NOT NULL, uid INTEGER NOT NULL, open INTEGER NOT NULL);
+    pid INTEGER NOT NULL, uid INTEGER NOT NULL, open INTEGER NOT NULL, site TEXT);
 CREATE INDEX IF NOT EXISTS connection_ts ON connection(ts);
 CREATE TABLE IF NOT EXISTS dns_lookup(
     id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, app TEXT, name TEXT NOT NULL, qtype TEXT NOT NULL, rcode TEXT NOT NULL,
@@ -183,8 +186,16 @@ impl Store {
         }
         db.execute_batch(SCHEMA)?;
         // Version 2: why a DNS lookup was blocked.
-        if version == 1 {
-            db.execute_batch("ALTER TABLE dns_lookup ADD COLUMN blocked TEXT")?;
+        // Version 3: when each app was first seen; the browser page of a connection.
+        // Columns are added only where missing: a table created above already has them.
+        for (table, column, kind) in [("dns_lookup", "blocked", "TEXT"), ("app", "first_seen", "INTEGER"), ("connection", "site", "TEXT")] {
+            let has: bool =
+                db.query_row(&format!("SELECT COUNT(*) > 0 FROM pragma_table_info('{table}') WHERE name = ?1"), params![column], |r| {
+                    r.get(0)
+                })?;
+            if !has {
+                db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))?;
+            }
         }
         db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(Store { db })
@@ -430,6 +441,69 @@ impl Store {
         )?)
     }
 
+    /// Row ID for an app, and whether it was seen for the first time just now.
+    pub fn app_id_first(&self, app: &AppInfo, now: UnixTime) -> Result<(i64, bool)> {
+        let (team, sid) = match &app.code_id {
+            Some(c) => (c.team.as_deref().unwrap_or("").to_owned(), c.signing_id.to_string()),
+            None => (String::new(), String::new()),
+        };
+        let existing: Option<i64> = self
+            .db
+            .query_row("SELECT id FROM app WHERE path = ?1 AND team = ?2 AND signing_id = ?3", params![app.path, team, sid], |r| r.get(0))
+            .optional()?;
+        match existing {
+            Some(id) => Ok((id, false)),
+            None => {
+                self.db.execute(
+                    "INSERT INTO app(path, team, signing_id, name, is_system, first_seen) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![app.path, team, sid, app.name, app.is_system, to_i64(now)],
+                )?;
+                Ok((self.db.last_insert_rowid(), true))
+            }
+        }
+    }
+
+    /// Per-app traffic since `since`.
+    /// Uses minute buckets for the last day and hourly ones beyond.
+    pub fn app_traffic(&self, since: UnixTime, now: UnixTime) -> Result<Vec<AppTraffic>> {
+        let fine = now.saturating_sub(since) <= 86_400;
+        let sql = format!(
+            "SELECT a.path, a.team, a.signing_id, a.name, a.is_system,
+                    COALESCE(a.first_seen, (SELECT MIN(ts) FROM connection c WHERE c.app_id = a.id), 0),
+                    SUM(t.bytes_in), SUM(t.bytes_out), SUM(t.allowed), SUM(t.denied)
+             FROM {} t JOIN app a ON a.id = t.app_id WHERE t.bucket >= ?1 GROUP BY a.id",
+            if fine { "traffic_minute" } else { "traffic_hour" }
+        );
+        let mut stmt = self.db.prepare(&sql)?;
+        let rows = stmt.query_map(params![to_i64(since)], |r| {
+            let team: String = r.get(1)?;
+            let sid: String = r.get(2)?;
+            Ok((
+                AppInfo {
+                    path: r.get(0)?,
+                    code_id: (!sid.is_empty()).then(|| CodeId { team: (!team.is_empty()).then(|| team.into()), signing_id: sid.into() }),
+                    name: r.get(3)?,
+                    is_system: r.get(4)?,
+                    pid: 0,
+                    uid: 0,
+                },
+                to_u64(r.get(5)?),
+                to_u64(r.get(6)?),
+                to_u64(r.get(7)?),
+                to_u64(r.get(8)?),
+                to_u64(r.get(9)?),
+            ))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// DNS names looked up since `since`, by asking app: (app, name, count).
+    pub fn dns_names_by_app(&self, since: UnixTime) -> Result<Vec<(Option<String>, String, u64)>> {
+        let mut stmt = self.db.prepare("SELECT app, name, COUNT(*) FROM dns_lookup WHERE ts >= ?1 GROUP BY app, name")?;
+        let rows = stmt.query_map(params![to_i64(since)], |r| Ok((r.get(0)?, r.get(1)?, to_u64(r.get(2)?))))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// Row ID for a remote end, creating it if needed.
     pub fn remote_id(&self, host: Option<&str>, ip: std::net::IpAddr, loc: &Location) -> Result<i64> {
         let host = host.unwrap_or("");
@@ -446,7 +520,7 @@ impl Store {
     pub fn insert_connection(&self, c: &ConnectionEvent, app_id: i64, remote_id: i64) -> Result<i64> {
         self.db.execute(
             "INSERT INTO connection(ts, app_id, helper_path, remote_id, direction, protocol, remote_port, local_port, verdict, decided,
-             host_source, bytes_in, bytes_out, pid, uid, open) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+             host_source, bytes_in, bytes_out, pid, uid, open, site) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
             params![
                 to_i64(c.ts),
                 app_id,
@@ -464,6 +538,7 @@ impl Store {
                 c.app.pid,
                 c.app.uid,
                 c.open,
+                c.site,
             ],
         )?;
         Ok(self.db.last_insert_rowid())
@@ -549,7 +624,7 @@ impl Store {
         let mut sql = String::from(
             "SELECT c.id, c.ts, a.name, a.path, a.team, a.signing_id, a.is_system, c.pid, c.uid, c.helper_path, c.direction, c.protocol,
              r.ip, c.remote_port, c.local_port, r.host, c.host_source, c.verdict, c.decided, c.bytes_in, c.bytes_out, c.open,
-             r.country, r.city, r.lat, r.lon
+             r.country, r.city, r.lat, r.lon, c.site
              FROM connection c JOIN app a ON a.id = c.app_id JOIN remote r ON r.id = c.remote_id WHERE 1 = 1",
         );
         let mut args: Vec<rusqlite::types::Value> = Vec::new();
@@ -634,6 +709,7 @@ impl Store {
                     bytes_out: to_u64(r.get(20)?),
                     open: r.get(21)?,
                     location: Location { country: r.get(22)?, city: r.get(23)?, lat: r.get(24)?, lon: r.get(25)? },
+                    site: r.get(26)?,
                 },
                 decided,
                 source,
@@ -784,6 +860,7 @@ pub fn ensure_builtin_groups(store: &Store) -> Result<()> {
     let builtin = [
         (1, "System processes", hush_core::GroupMembers::System),
         (2, "Simulator", hush_core::GroupMembers::PathContains("/Library/Developer/CoreSimulator/".into())),
+        (3, "macOS services", hush_core::GroupMembers::AppleServices),
     ];
     for (id, name, members) in builtin {
         // Built-in definitions are refreshed on every start so fixes reach existing installs.

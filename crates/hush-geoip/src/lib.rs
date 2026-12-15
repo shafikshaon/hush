@@ -70,6 +70,43 @@ pub fn is_public(ip: IpAddr) -> bool {
     }
 }
 
+impl MmdbGeo {
+    /// Every network the database places in one of `countries` (ISO codes),
+    /// for country blocking. Takes a few seconds on the full database.
+    pub fn networks_in(&self, countries: &[String]) -> Result<Vec<hush_core::net::IpNet>, String> {
+        use maxminddb::PathElement;
+        let want: std::collections::HashSet<String> = countries.iter().map(|c| c.to_ascii_uppercase()).collect();
+        let mut out = Vec::new();
+        if want.is_empty() {
+            return Ok(out);
+        }
+        for (cidr, v6) in [("0.0.0.0/0", false), ("::/0", true)] {
+            let net: ipnetwork::IpNetwork = cidr.parse().map_err(|e: ipnetwork::IpNetworkError| e.to_string())?;
+            let Ok(items) = self.reader.within(net, maxminddb::WithinOptions::default()) else { continue };
+            for item in items {
+                let item = item.map_err(|e| e.to_string())?;
+                let cc: Option<&str> =
+                    item.decode_path(&[PathElement::Key("country"), PathElement::Key("iso_code")]).map_err(|e| e.to_string())?;
+                if !cc.is_some_and(|c| want.contains(c)) {
+                    continue;
+                }
+                let n = item.network().map_err(|e| e.to_string())?;
+                // IPv4 also appears inside the IPv6 tree; keep it once.
+                if v6
+                    && let IpAddr::V6(a) = n.ip()
+                    && (a.segments()[..5].iter().all(|s| *s == 0) || a.segments()[0] == 0x2002)
+                {
+                    continue;
+                }
+                if let Ok(x) = hush_core::net::IpNet::new(n.ip(), n.prefix()) {
+                    out.push(x);
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
 impl GeoLookup for MmdbGeo {
     fn lookup(&self, ip: IpAddr) -> Location {
         if !is_public(ip) {
@@ -104,6 +141,21 @@ mod tests {
         assert!(is_public("9.9.9.9".parse().unwrap()));
         assert!(is_public("2620:fe::fe".parse().unwrap()));
         assert_eq!(NoGeo.lookup("9.9.9.9".parse().unwrap()), Location::default());
+    }
+
+    #[test]
+    fn country_networks_from_the_installed_database() {
+        let path = Path::new("/Library/Application Support/Hush/geo/dbip-city-lite.mmdb");
+        let Ok(geo) = MmdbGeo::open(path) else { return };
+        let t = std::time::Instant::now();
+        let nets = geo.networks_in(&["LU".into()]).unwrap();
+        assert!(!nets.is_empty());
+        for n in nets.iter().step_by((nets.len() / 20).max(1)) {
+            assert_eq!(geo.lookup(n.network()).country.as_deref(), Some("LU"), "{n:?}");
+        }
+        assert!(nets.iter().any(|n| n.network().is_ipv6()), "IPv6 too");
+        eprintln!("{} networks in {:?}", nets.len(), t.elapsed());
+        assert!(geo.networks_in(&[]).unwrap().is_empty());
     }
 
     #[test]

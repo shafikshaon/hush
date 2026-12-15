@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use dioxus::prelude::*;
 use hush_core::{Action, DirectionMatch, PortRange, ProcessKey, ProcessMatcher, RemoteMatcher, Rule, RuleMeta, RuleOrigin, RuleRecord};
-use hush_ipc::{ConnectionEvent, DecidedBy, Request, Response, RuleMatch, TrafficPoint, TrafficQuery, Verdict};
+use hush_ipc::{ConnectionEvent, Request, Response, RuleMatch, TrafficPoint, TrafficQuery, Verdict};
 
 use super::live::bytes;
 use super::use_store;
@@ -356,6 +356,17 @@ pub(crate) fn connection_menu(
     let app = c.app.name.clone();
     let srv = server(c);
     let mut v = Vec::new();
+    let why = super::why::use_why_untracked();
+    let subject = super::why::Subject::Connection(Box::new(c.clone()));
+    v.push(Entry::item(
+        match c.verdict {
+            Verdict::Denied => "Why was this blocked?",
+            Verdict::Allowed => "Why was this allowed?",
+            Verdict::Pending => "Why is this waiting?",
+        },
+        move || why.open(subject.clone()),
+    ));
+    v.push(Entry::Sep);
     let put = |rec: RuleRecord, label: String, deny: bool| {
         let s = s.clone();
         let run = move || menu.call(&s, Request::PutRule(Box::new(rec.clone())), "Rule created");
@@ -470,6 +481,7 @@ pub fn quick_rule(c: &ConnectionEvent, action: Action, minutes: Option<u32>) -> 
 #[component]
 fn Inspector(conn: ConnectionEvent) -> Element {
     let s = use_store();
+    let why = super::why::use_why();
     let id = conn.id;
     let mut matches = use_signal(Vec::<RuleMatch>::new);
     let mut note = use_signal(|| None::<String>);
@@ -516,12 +528,10 @@ fn Inspector(conn: ConnectionEvent) -> Element {
                 tr { td { "Name from" } td { {c.hostname_source.map(|h| format!("{h:?}")).unwrap_or_else(|| "unknown".into())} } }
                 tr { td { "Location" } td { {[c.location.city.clone(), c.location.country.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ")} } }
                 tr { td { "Data" } td { {format!("in {} · out {}", bytes(c.bytes_in), bytes(c.bytes_out))} } }
-                tr { td { "Verdict" } td { {format!("{:?} by {}", c.verdict, match c.decided_by {
-                    DecidedBy::Rule(r) => format!("rule {}", r.0), DecidedBy::Blocklist(l) => format!("blocklist {}", l.0),
-                    DecidedBy::SilentMode => "Silent Mode".into(), DecidedBy::Alert => "your answer".into(),
-                    DecidedBy::Pending => "nobody yet".into(), DecidedBy::Fallback => "the fallback policy".into() })} } }
+                tr { td { "Verdict" } td { {format!("{:?} by {}", c.verdict, crate::explain::short(c.decided_by))} } }
             }
             div { class: "row", style: "margin:8px 0",
+                button { class: "btn", onclick: { let c = c.clone(); move |_| why.open(super::why::Subject::Connection(Box::new(c.clone()))) }, "Why?" }
                 button { class: "btn allow", onclick: act(Action::Allow, None), "Allow" }
                 button { class: "btn deny", onclick: act(Action::Deny, None), "Deny" }
                 button { class: "btn", onclick: act(Action::Allow, Some(60)), "Allow 1 h" }
@@ -549,7 +559,7 @@ fn Inspector(conn: ConnectionEvent) -> Element {
 mod tests {
     use super::*;
     use hush_core::Direction;
-    use hush_ipc::{AppInfo, Location};
+    use hush_ipc::{AppInfo, DecidedBy, Location};
 
     fn c(id: u64, app: &str, host: &str, cc: &str, verdict: Verdict) -> ConnectionEvent {
         ConnectionEvent {
@@ -570,6 +580,7 @@ mod tests {
             bytes_out: 5,
             open: false,
             location: Location { country: Some(cc.into()), ..Location::default() },
+            site: None,
         }
     }
 

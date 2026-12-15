@@ -141,6 +141,11 @@ pub fn Rules() -> Element {
     rsx! {
         div { class: "row",
             h1 { class: "grow", "Rules" }
+            if let Some(label) = s.data().status.as_ref().and_then(|st| st.undo.clone()) {
+                button { class: "btn", title: "Reverts the last rule change", onclick: { let s = s.clone(); move |_| { let s = s.clone(); spawn(async move {
+                    match s.call(Request::Undo).await { Response::Text(t) => menu.toast(t), Response::Error(e) => menu.toast(e), _ => {} }
+                }); } }, "Undo: {label}" }
+            }
             button { class: "btn", onclick: { let s = s.clone(); move |_| { let s = s.clone(); spawn(async move { if let Response::Findings(f) = s.call(Request::TidyUp).await { findings.set(Some(f)); } }); } }, "Tidy up…" }
             button { class: "btn", onclick: { let s = s.clone(); move |_| { let s = s.clone(); spawn(async move { import_file(&s, note).await; }); } }, "Import…" }
             button { class: "btn", onclick: { let s = s.clone(); move |_| { let s = s.clone(); spawn(async move { export_file(&s, group_filter(), note).await; }); } }, "Export…" }

@@ -134,6 +134,18 @@ pub enum Request {
     DnsStats(UnixTime),
     /// Remove review items (alerts that are not holding a connection).
     DismissAlerts(Vec<u64>),
+    /// The screen was locked or unlocked (for Away mode).
+    SetLocked(bool),
+    /// Reverts the last rule change.
+    Undo,
+    /// Lists the automatic daily backups.
+    ListBackups,
+    /// Restores an automatic backup by name.
+    RestoreBackup(String),
+    /// Per-app traffic and tracker counts since a time (for reports and limits).
+    AppReport(UnixTime),
+    /// Pages open in a browser tab and the servers they loaded (from the browser helper).
+    BrowserVisits(Vec<BrowserVisit>),
 }
 
 /// Daemon answers.
@@ -187,6 +199,10 @@ pub enum Response {
     Text(String),
     /// See [`Request::DnsStats`].
     DnsStats(Box<DnsStats>),
+    /// See [`Request::ListBackups`].
+    Backups(Vec<BackupInfo>),
+    /// See [`Request::AppReport`].
+    AppReport(Vec<AppReportRow>),
 }
 
 /// A named application group as stored.
@@ -246,6 +262,134 @@ pub struct Status {
     pub resolvers: Vec<ResolverMetrics>,
     /// Daemon start time.
     pub started: UnixTime,
+    /// Temporary modes and network protection in effect.
+    #[serde(default)]
+    pub guard: GuardState,
+    /// What [`Request::Undo`] would revert, if anything.
+    #[serde(default)]
+    pub undo: Option<String>,
+}
+
+/// Temporary modes and network protection, as they apply right now.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuardState {
+    /// Snoozed (everything allowed) until then.
+    pub snooze_until: Option<UnixTime>,
+    /// Learning until then.
+    pub learning_until: Option<UnixTime>,
+    /// The screen is locked and Away mode applies.
+    pub away: bool,
+    /// The kill switch is blocking the internet.
+    pub kill_switch_active: bool,
+    /// Current Wi-Fi network, if known.
+    pub network: Option<String>,
+    /// The current network is not in the trusted list.
+    pub untrusted_network: bool,
+    /// VPN tunnel interface carrying traffic, if any.
+    pub vpn: Option<String>,
+}
+
+/// One automatic backup.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupInfo {
+    /// File name.
+    pub name: String,
+    /// When it was made.
+    pub ts: UnixTime,
+    /// Rules in it.
+    pub rules: usize,
+}
+
+/// Traffic and tracker counts for one app over a period.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppReportRow {
+    /// The app.
+    pub app: AppInfo,
+    /// Connections.
+    pub connections: u64,
+    /// Denied connections.
+    pub denied: u64,
+    /// Bytes received.
+    pub bytes_in: u64,
+    /// Bytes sent.
+    pub bytes_out: u64,
+    /// DNS lookups.
+    pub lookups: u64,
+    /// Lookups of advertising and tracking names.
+    pub tracker_lookups: u64,
+    /// First time the app was seen online.
+    pub first_seen: UnixTime,
+}
+
+/// A page open in a browser tab, and a server it loaded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserVisit {
+    /// Browser ("chrome").
+    pub browser: String,
+    /// The tab's site, e.g. "youtube.com".
+    pub site: String,
+    /// The server the page loaded, e.g. "i.ytimg.com".
+    pub host: String,
+    /// When.
+    pub ts: UnixTime,
+}
+
+/// Something worth telling the user about (the app shows a notification).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Notice {
+    /// An app connected to the internet for the first time.
+    FirstConnection {
+        /// The app.
+        app: AppInfo,
+        /// Server.
+        server: String,
+    },
+    /// An app uploaded unusually much.
+    Upload {
+        /// The app.
+        app: AppInfo,
+        /// Megabytes in the last 10 minutes.
+        megabytes: u64,
+    },
+    /// An app reached its daily data limit.
+    DataLimit {
+        /// The app.
+        app: AppInfo,
+        /// Megabytes today.
+        megabytes: u64,
+        /// It is now blocked until midnight.
+        blocked: bool,
+    },
+    /// A site was blocked.
+    Blocked {
+        /// App that asked, if known.
+        app: Option<String>,
+        /// Name.
+        name: String,
+        /// Why (category or rule).
+        reason: String,
+    },
+    /// Joined a Wi-Fi network not in the trusted list.
+    UntrustedNetwork {
+        /// Network name.
+        ssid: String,
+        /// The kill switch now blocks the internet until a VPN is up.
+        kill_switch: bool,
+    },
+    /// The kill switch started or stopped blocking.
+    KillSwitch {
+        /// Blocking now.
+        active: bool,
+    },
+    /// Snooze or learning ended.
+    TemporaryModeEnded {
+        /// "Snooze" or "Learning".
+        mode: String,
+        /// Connections recorded while learning.
+        recorded: usize,
+    },
+    /// The daily automatic backup could not be written.
+    BackupFailed(String),
 }
 
 /// How a connection was decided.
@@ -263,6 +407,14 @@ pub enum DecidedBy {
     Pending,
     /// Hush was not ready; fail-open or fail-closed applied.
     Fallback,
+    /// Allowed as part of a site the app is already allowed to use (smart alerts).
+    Smart,
+    /// Allowed while snoozed.
+    Snooze,
+    /// Allowed and recorded in learning mode.
+    Learning,
+    /// Denied while the screen was locked (Away mode).
+    Away,
 }
 
 /// Verdict shown in the log.
@@ -343,6 +495,9 @@ pub struct ConnectionEvent {
     pub open: bool,
     /// Location of the remote address.
     pub location: Location,
+    /// The page (tab site) a browser loaded this for, from the browser helper.
+    #[serde(default)]
+    pub site: Option<String>,
 }
 
 /// A connection waiting for the user.
@@ -586,6 +741,8 @@ pub enum Event {
     },
     /// The client fell behind and events were dropped.
     Gap,
+    /// Something the app should notify about.
+    Notice(Box<Notice>),
 }
 
 impl Request {

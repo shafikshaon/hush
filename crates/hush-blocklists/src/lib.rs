@@ -405,6 +405,24 @@ pub fn catalog() -> Vec<BlocklistInfo> {
             false,
             "See \"Usage & licensing\" at https://phishing.army",
         ),
+        entry(
+            "New domains",
+            "Newly registered domains (last 7 days)",
+            "Domains registered in the past week. Scams and malware use them before other lists catch up. Large list; may block brand-new legitimate sites.",
+            "https://cdn.jsdelivr.net/gh/hagezi/nrd@latest/domains/nrd7.txt",
+            ListFormat::Domains,
+            false,
+            "GPL-3.0 (https://github.com/hagezi/nrd); downloaded, not bundled",
+        ),
+        entry(
+            "New domains",
+            "Newly registered domains (8 to 14 days old)",
+            "Together with the 7-day list, covers the last two weeks.",
+            "https://cdn.jsdelivr.net/gh/hagezi/nrd@latest/domains/nrd14-8.txt",
+            ListFormat::Domains,
+            false,
+            "GPL-3.0 (https://github.com/hagezi/nrd); downloaded, not bundled",
+        ),
     ]
 }
 

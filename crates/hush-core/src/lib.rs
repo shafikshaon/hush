@@ -4,6 +4,7 @@
 //! [`Decision`] per [`Connection`]. Precedence is documented in
 //! `docs/DESIGN.md` section 8 and implemented in [`precedence`].
 
+pub mod builtin;
 pub mod engine;
 pub mod lsrules;
 pub mod model;

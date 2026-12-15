@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 maxminddb = "0.33.0"
+ipnetwork = "0.21.1"
+hush-core = { path = "../hush-core" }
 serde = { version = "1.0.230", features = ["derive"] }
 hush-ipc = { path = "../hush-ipc", default-features = false }
 

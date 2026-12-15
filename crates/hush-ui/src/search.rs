@@ -159,6 +159,7 @@ mod tests {
             bytes_out: 0,
             open: false,
             location: Location { country: Some("DE".into()), city: Some("Berlin".into()), lat: None, lon: None },
+            site: None,
         }
     }
 

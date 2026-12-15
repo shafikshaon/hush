@@ -63,6 +63,7 @@ fn groups(apps: &[ProcessIdentity]) -> Vec<AppGroup> {
         AppGroup { id: GroupId(1), members: GroupMembers::Keys(vec![key(&apps[0]), key(&apps[1])]) },
         AppGroup { id: GroupId(2), members: GroupMembers::PathPrefix("/Applications/".into()) },
         AppGroup { id: GroupId(3), members: GroupMembers::PathContains(".app/".into()) },
+        AppGroup { id: GroupId(4), members: GroupMembers::AppleServices },
     ]
 }
 
@@ -170,7 +171,11 @@ fn arb_set() -> impl Strategy<Value = RuleSet> {
             rule_groups: vec![RuleGroup { id: RuleGroupId(0), enabled: true }, RuleGroup { id: RuleGroupId(1), enabled: false }],
             app_groups: groups(&apps()),
             blocklists: lists,
-            network: NetworkContext { dns_servers: vec![ip("9.9.9.9")], local_networks: vec!["192.168.1.0/24".parse().unwrap()] },
+            network: NetworkContext {
+                dns_servers: vec![ip("9.9.9.9")],
+                local_networks: vec!["192.168.1.0/24".parse().unwrap()],
+                tunnel: None,
+            },
             profile: Some(ProfileId(1)),
         }
     })

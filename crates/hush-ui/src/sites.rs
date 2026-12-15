@@ -57,16 +57,19 @@ fn domain_of(c: &ConnectionEvent) -> (String, bool) {
 
 /// Groups connections into visits, newest visit first.
 pub fn visits(rows: &[ConnectionEvent], gap: u64) -> Vec<Visit> {
-    let mut by_app: BTreeMap<&str, Vec<&ConnectionEvent>> = BTreeMap::new();
+    // Connections the browser helper labelled with their tab's site group
+    // exactly by that site; the rest by bursts in time.
+    let mut by_app: BTreeMap<(&str, Option<&str>), Vec<&ConnectionEvent>> = BTreeMap::new();
     for c in rows {
-        by_app.entry(c.app.path.as_str()).or_default().push(c);
+        by_app.entry((c.app.path.as_str(), c.site.as_deref())).or_default().push(c);
     }
     let mut out = Vec::new();
-    for (_, mut list) in by_app {
+    for ((_, exact), mut list) in by_app {
         list.sort_by_key(|c| (c.ts, c.id));
         let mut current: Option<Visit> = None;
         for c in list {
-            let starts_new = current.as_ref().is_none_or(|v| c.ts > v.end + gap);
+            // Exact visits still split when the page is opened again later.
+            let starts_new = current.as_ref().is_none_or(|v| c.ts > v.end + if exact.is_some() { gap.max(60) } else { gap });
             if starts_new {
                 if let Some(v) = current.take() {
                     out.push(v);
@@ -74,7 +77,7 @@ pub fn visits(rows: &[ConnectionEvent], gap: u64) -> Vec<Visit> {
                 current = Some(Visit {
                     app: c.app.name.clone(),
                     app_path: c.app.path.clone(),
-                    site: domain_of(c).0,
+                    site: exact.map_or_else(|| domain_of(c).0, str::to_owned),
                     start: c.ts,
                     end: c.ts,
                     domains: Vec::new(),
@@ -136,6 +139,7 @@ mod tests {
             bytes_out: 0,
             open: false,
             location: Location::default(),
+            site: None,
         }
     }
 
@@ -163,5 +167,27 @@ mod tests {
         assert_eq!((gv.hosts.len(), gv.connections.len(), gv.denied), (2, 2, 2));
         assert!(!yt.domains[3].is_name);
         assert_eq!((yt.start, yt.end), (100, 104));
+    }
+
+    #[test]
+    fn browser_helper_sites_group_exactly_even_when_tabs_interleave() {
+        let mut rows = Vec::new();
+        for (i, (host, site)) in [
+            ("www.youtube.com", "youtube.com"),
+            ("www.bbc.co.uk", "bbc.co.uk"),
+            ("i.ytimg.com", "youtube.com"),
+            ("static.files.bbci.co.uk", "bbc.co.uk"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut x = c(i as u64, 100 + i as u64, "Chrome", Some(host), Verdict::Allowed);
+            x.site = Some((*site).into());
+            rows.push(x);
+        }
+        let v = visits(&rows, GAP_SECS);
+        assert_eq!(v.len(), 2, "two tabs, two visits");
+        let yt = v.iter().find(|x| x.site == "youtube.com").unwrap();
+        assert_eq!(yt.domains.iter().map(|d| d.domain.as_str()).collect::<Vec<_>>(), vec!["youtube.com", "ytimg.com"]);
     }
 }

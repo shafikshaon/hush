@@ -116,7 +116,8 @@ fn step1_high_priority_beats_more_specific_regular() {
 fn step2_remote_kind_order() {
     // Each rule is more specific than the next; removing the winner exposes the next one.
     let app = proc("/usr/bin/app");
-    let ctx = NetworkContext { dns_servers: vec![ip("192.168.1.255")], local_networks: vec!["192.168.1.0/24".parse().unwrap()] };
+    let ctx =
+        NetworkContext { dns_servers: vec![ip("192.168.1.255")], local_networks: vec!["192.168.1.0/24".parse().unwrap()], tunnel: None };
     let ladder = [
         Rule::new(1, Action::Deny, nets(&["192.168.1.255"])),
         Rule::new(2, Action::Allow, hosts(&["printer.lan"])),

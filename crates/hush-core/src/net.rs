@@ -183,6 +183,9 @@ pub struct NetworkContext {
     pub dns_servers: Vec<IpAddr>,
     /// Networks the machine's interfaces are attached to.
     pub local_networks: Vec<IpNet>,
+    /// Tunnel interface carrying the default route (a VPN is up), e.g. "utun4".
+    #[serde(default)]
+    pub tunnel: Option<String>,
 }
 
 impl NetworkContext {
@@ -288,7 +291,7 @@ mod tests {
 
     #[test]
     fn classifies_special_addresses() {
-        let ctx = NetworkContext { dns_servers: vec![ip("9.9.9.9")], local_networks: vec!["100.64.5.0/24".parse().unwrap()] };
+        let ctx = NetworkContext { dns_servers: vec![ip("9.9.9.9")], local_networks: vec!["100.64.5.0/24".parse().unwrap()], tunnel: None };
         assert!(NetworkContext::is_bonjour(ip("224.0.0.251")));
         assert!(NetworkContext::is_bonjour(ip("ff02::fb")));
         assert!(NetworkContext::is_multicast(ip("239.1.1.1")));

@@ -173,6 +173,21 @@ pub enum GroupMembers {
     /// Every executable whose path contains this text (for example the
     /// simulator, whose apps live in each user's and the system's CoreSimulator folders).
     PathContains(Box<str>),
+    /// macOS's own background services: Apple-signed programs in folders
+    /// System Integrity Protection makes read-only. Unlike [`GroupMembers::System`]
+    /// (anything running as a system user), this leaves out third-party daemons
+    /// and command-line tools such as curl or ssh.
+    AppleServices,
+}
+
+/// Folders of macOS's own background services (all protected by SIP).
+pub const APPLE_SERVICE_DIRS: [&str; 4] = ["/System/", "/usr/libexec/", "/usr/sbin/", "/Library/Apple/"];
+
+impl ProcessIdentity {
+    /// Whether this is one of macOS's own background services.
+    pub fn is_apple_service(&self) -> bool {
+        self.code_id.as_ref().is_some_and(|c| c.team.is_none()) && APPLE_SERVICE_DIRS.iter().any(|d| self.path.starts_with(d))
+    }
 }
 
 /// A named set of programs that rules can target.
@@ -192,6 +207,7 @@ impl AppGroup {
             GroupMembers::Keys(keys) => keys.iter().any(|k| p.has_key(k)),
             GroupMembers::PathPrefix(prefix) => p.path.starts_with(&**prefix),
             GroupMembers::PathContains(part) => p.path.contains(&**part),
+            GroupMembers::AppleServices => p.is_apple_service(),
         }
     }
 }

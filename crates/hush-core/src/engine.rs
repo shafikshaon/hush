@@ -152,6 +152,7 @@ pub struct Engine {
     key_groups: Vec<Vec<GroupId>>,
     groups: Map<GroupId, AppGroup>,
     system_groups: Vec<GroupId>,
+    apple_groups: Vec<GroupId>,
     /// (text, group, match anywhere instead of as a prefix)
     prefix_groups: Vec<(Box<str>, GroupId, bool)>,
     lists: Lists,
@@ -185,6 +186,7 @@ impl Engine {
             key_groups: Vec::new(),
             groups: new_map(),
             system_groups: Vec::new(),
+            apple_groups: Vec::new(),
             prefix_groups: Vec::new(),
             lists: Lists { v4: (0..=32).map(|_| new_map()).collect(), v6: (0..=128).map(|_| new_map()).collect(), ..Lists::default() },
             v4_lens: Vec::new(),
@@ -197,6 +199,7 @@ impl Engine {
             e.groups.insert(g.id, g.clone());
             match &g.members {
                 GroupMembers::System => e.system_groups.push(g.id),
+                GroupMembers::AppleServices => e.apple_groups.push(g.id),
                 GroupMembers::PathPrefix(p) => e.prefix_groups.push((p.clone(), g.id, false)),
                 GroupMembers::PathContains(p) => e.prefix_groups.push((p.clone(), g.id, true)),
                 GroupMembers::Keys(keys) => {
@@ -487,6 +490,11 @@ impl Engine {
         }
         if p.is_system {
             for g in &self.system_groups {
+                f(ProcSel::Group(*g));
+            }
+        }
+        if !self.apple_groups.is_empty() && p.is_apple_service() {
+            for g in &self.apple_groups {
                 f(ProcSel::Group(*g));
             }
         }

@@ -76,12 +76,98 @@ fn AlertWindow() -> Element {
     let s = use_store();
     let pending: Vec<Alert> = s.data().alerts.values().filter(|a| a.pending).cloned().collect();
     use_drop(|| OPEN.store(false, std::sync::atomic::Ordering::SeqCst));
+    let mut one_by_one = use_signal(|| false);
     let Some(a) = pending.first().cloned() else {
         // Nothing left to answer.
         dioxus::desktop::window().close();
         return rsx! {};
     };
+    if let Some(batch) = batch_for(&pending).filter(|_| !one_by_one()) {
+        return rsx! { BatchForm { key: "{batch.0.app_path}-{batch.0.start}", visit: batch.0, alerts: batch.1, more: pending.len(), on_single: move |_| one_by_one.set(true) } };
+    }
     rsx! { AlertForm { key: "{a.id}", alert: a, more: pending.len() - 1 } }
+}
+
+/// The page load of the first waiting alert, if it asks about several domains.
+pub fn batch_for(pending: &[Alert]) -> Option<(crate::sites::Visit, Vec<Alert>)> {
+    let first = pending.first()?;
+    let rows: Vec<_> = pending.iter().map(|a| a.connection.clone()).collect();
+    let visit = crate::sites::visits(&rows, crate::sites::GAP_SECS).into_iter().find(|v| {
+        v.app_path == first.connection.app.path
+            && v.domains.iter().any(|d| d.hosts.iter().any(|h| Some(h) == first.connection.hostname.as_ref()))
+    })?;
+    if visit.domains.len() < 2 {
+        return None;
+    }
+    let names: std::collections::HashSet<String> = visit.domains.iter().flat_map(|d| d.hosts.clone()).collect();
+    let alerts = pending
+        .iter()
+        .filter(|a| {
+            a.connection.app.path == visit.app_path
+                && names.contains(&a.connection.hostname.clone().unwrap_or_else(|| a.connection.remote_ip.to_string()))
+        })
+        .cloned()
+        .collect();
+    Some((visit, alerts))
+}
+
+/// One decision for a whole page load.
+#[component]
+fn BatchForm(visit: crate::sites::Visit, alerts: Vec<Alert>, more: usize, on_single: EventHandler<()>) -> Element {
+    let s = use_store();
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    let act = {
+        let s = s.clone();
+        let alerts = alerts.clone();
+        let domains = visit.domains.clone();
+        move |action: Action| {
+            let s = s.clone();
+            let alerts = alerts.clone();
+            let domains = domains.clone();
+            busy.set(true);
+            spawn(async move {
+                // One rule per domain (whole domain, this app, forever); the
+                // first alert of each domain creates it, the rest follow.
+                for d in &domains {
+                    let Some(a) = alerts
+                        .iter()
+                        .find(|a| d.hosts.contains(&a.connection.hostname.clone().unwrap_or_else(|| a.connection.remote_ip.to_string())))
+                    else {
+                        continue;
+                    };
+                    let answer = super::alerts::domain_answer(action, &d.domain, d.is_name);
+                    if let Response::Error(e) = s.call(Request::AnswerAlert { alert: a.id, answer }).await
+                        && !e.contains("no longer open")
+                    {
+                        error.set(Some(e));
+                    }
+                }
+                busy.set(false);
+            });
+        }
+    };
+    let mut allow = act.clone();
+    let mut deny = act;
+    rsx! {
+        div { class: "alert",
+            div { class: "alert-title", b { "{visit.app}" } {format!(" wants {} servers for ", visit.domains.len())} b { "{visit.site}" } }
+            div { class: "muted small", "Opening a page loads servers from several domains at once. Decide for all of them, or one by one." }
+            if let Some(e) = error() { div { class: "banner", "{e}" } }
+            div { class: "card small", style: "max-height:220px; overflow:auto",
+                for d in visit.domains.clone() {
+                    div { class: "row", key: "{d.domain}", b { "{d.domain}" } span { class: "grow muted ellipsis", {d.hosts.join(", ")} } }
+                }
+            }
+            div { class: "row alert-buttons",
+                span { class: "muted small grow", {format!("{more} waiting in all")} }
+                button { class: "btn", disabled: busy(), onclick: move |_| on_single.call(()), "One by one" }
+                button { class: "btn deny", disabled: busy(), onclick: move |_| deny(Action::Deny), "Deny all" }
+                button { class: "btn allow", disabled: busy(), onclick: move |_| allow(Action::Allow), "Allow all" }
+            }
+            div { class: "muted small", "Rules cover each whole domain for this app, permanently. Change them later on the Rules page." }
+        }
+    }
 }
 
 #[component]

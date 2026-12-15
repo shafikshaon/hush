@@ -37,6 +37,7 @@ fn conn(ts: u64, a: &str, host: &str, verdict: Verdict) -> ConnectionEvent {
         bytes_out: 20,
         open: false,
         location: Location { country: Some("DE".into()), city: Some("Berlin".into()), lat: Some(52.5), lon: Some(13.4) },
+        site: None,
     }
 }
 
@@ -266,5 +267,30 @@ fn migrates_version_1_databases() {
     })
     .unwrap();
     assert_eq!(s.dns_stats(0).unwrap().blocked, 1);
+    drop(s);
+    // Reopening a current database changes nothing.
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.dns_stats(0).unwrap().blocked, 1);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn first_seen_and_app_reports() {
+    let s = Store::open_in_memory().unwrap();
+    let c = conn(10, "Safari", "apple.com", Verdict::Allowed);
+    let (a, new) = s.app_id_first(&c.app, 100).unwrap();
+    assert!(new);
+    assert_eq!(s.app_id_first(&c.app, 200).unwrap(), (a, false));
+    assert_eq!(s.app_id(&c.app).unwrap(), a, "both lookups agree");
+    let r = s.remote_id(c.hostname.as_deref(), c.remote_ip, &c.location).unwrap();
+    s.add_traffic(1_000, a, r, TrafficDelta { bytes_in: 10, bytes_out: 2_000_000, allowed: 3, denied: 1 }).unwrap();
+    let rows = s.app_traffic(900, 1_100).unwrap();
+    assert_eq!(rows.len(), 1);
+    let (app, first, bi, bo, al, de) = &rows[0];
+    assert_eq!((app.name.as_str(), *first, *bi, *bo, *al, *de), (c.app.name.as_str(), 100, 10, 2_000_000, 3, 1));
+    let mut c2 = conn(11, "Safari", "i.ytimg.com", Verdict::Allowed);
+    c2.site = Some("youtube.com".into());
+    let id = s.insert_connection(&c2, a, r).unwrap();
+    let back = s.connections(&ConnectionQuery::default()).unwrap();
+    assert_eq!(back.iter().find(|x| x.id == u64::try_from(id).unwrap()).unwrap().site.as_deref(), Some("youtube.com"));
 }

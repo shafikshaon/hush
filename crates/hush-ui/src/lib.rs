@@ -1,6 +1,8 @@
 //! The Hush desktop app.
 
+pub mod explain;
 pub mod netwatch;
+pub mod notify;
 pub mod prefs;
 pub mod search;
 #[cfg(target_os = "macos")]

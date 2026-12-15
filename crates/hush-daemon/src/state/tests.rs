@@ -29,6 +29,7 @@ fn rig() -> Rig {
         boot_time: 1000,
         process_alive: Box::new(move |_| a.load(Ordering::SeqCst)),
         network: Box::new(NetworkContext::default),
+        utc_offset: 0,
     };
     let mut d = Daemon::new(Store::open_in_memory().unwrap(), dir.clone(), Box::new(NoGeo), platform, 10_000).unwrap();
     // Start without the downloadable catalog so tests are offline.
@@ -379,7 +380,7 @@ fn settings_and_permissions() {
 #[test]
 fn builtin_groups_are_protected_and_catalog_is_seeded() {
     let dir = std::env::temp_dir().join(format!("hushd-test-seed-{}", std::process::id()));
-    let platform = Platform { boot_time: 1, process_alive: Box::new(|_| true), network: Box::new(NetworkContext::default) };
+    let platform = Platform { boot_time: 1, process_alive: Box::new(|_| true), network: Box::new(NetworkContext::default), utc_offset: 0 };
     let mut d = Daemon::new(Store::open_in_memory().unwrap(), dir.clone(), Box::new(NoGeo), platform, 0).unwrap();
     let Response::Blocklists(l) = d.handle_request(Request::ListBlocklists, 0).0 else { panic!() };
     assert_eq!(l.len(), hush_blocklists::catalog().len());
@@ -455,7 +456,7 @@ fn catalog_is_merged_into_existing_installs() {
     let mut old = hush_blocklists::catalog().remove(0);
     old.category = String::new();
     store.put_blocklist(&mut old).unwrap();
-    let platform = Platform { boot_time: 1, process_alive: Box::new(|_| true), network: Box::new(NetworkContext::default) };
+    let platform = Platform { boot_time: 1, process_alive: Box::new(|_| true), network: Box::new(NetworkContext::default), utc_offset: 0 };
     let mut d = Daemon::new(store, dir.clone(), Box::new(NoGeo), platform, 0).unwrap();
     let Response::Blocklists(l) = d.handle_request(Request::ListBlocklists, 0).0 else { panic!() };
     assert_eq!(l.len(), hush_blocklists::catalog().len(), "new lists added, none duplicated");
@@ -539,4 +540,295 @@ fn a_finished_download_keeps_changes_made_meanwhile() {
     assert_eq!((live.enabled, live.error.as_deref()), (true, Some("timeout")));
     let saved = d.store.blocklists().unwrap().into_iter().find(|x| x.id == list.id).unwrap();
     assert!(saved.enabled, "the stale snapshot must not be saved over the user's change");
+}
+
+fn notices(out: &[Effect]) -> Vec<hush_ipc::Notice> {
+    out.iter()
+        .filter_map(|e| match e {
+            Effect::Event(Event::Notice(n)) => Some((**n).clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ext_mode(out: &[Effect]) -> Option<FilterMode> {
+    out.iter().rev().find_map(|e| match e {
+        Effect::ToExt(DaemonToExt::Config { mode, .. }) => Some(*mode),
+        _ => None,
+    })
+}
+
+fn set(d: &mut Daemon, now: u64, f: impl FnOnce(&mut Settings)) -> Vec<Effect> {
+    let mut s = d.settings().clone();
+    f(&mut s);
+    let (resp, out) = d.handle_request(Request::SetSettings(Box::new(s)), now);
+    assert!(matches!(resp, Response::Ok), "{resp:?}");
+    out
+}
+
+#[test]
+fn snooze_allows_then_ends_with_a_notice() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let out = set(d, 10_000, |s| s.snooze_until = Some(10_900));
+    assert_eq!(ext_mode(&out), Some(FilterMode::SilentAllow));
+    let out = d.handle_ext(ExtToDaemon::Flow { info: flow(1, "new.example", 443), outcome: FlowOutcome::Silent(Action::Allow) }, 10_001);
+    let Some(Effect::Event(Event::Connection(c))) = out.iter().find(|e| matches!(e, Effect::Event(Event::Connection(_)))) else { panic!() };
+    assert_eq!(c.decided_by, DecidedBy::Snooze);
+    let out = d.tick(11_000);
+    assert_eq!(ext_mode(&out), Some(FilterMode::Alert), "back to the chosen mode");
+    assert!(notices(&out).iter().any(|n| matches!(n, hush_ipc::Notice::TemporaryModeEnded { mode, .. } if mode == "Snooze")));
+    assert_eq!(d.settings().snooze_until, None, "cleared once over");
+}
+
+#[test]
+fn learning_counts_what_it_recorded() {
+    let mut r = rig();
+    let d = &mut r.d;
+    set(d, 10_000, |s| s.learning_until = Some(10_500));
+    for i in 0..3 {
+        d.handle_ext(
+            ExtToDaemon::Flow { info: flow(i, &format!("h{i}.example"), 443), outcome: FlowOutcome::Silent(Action::Allow) },
+            10_001,
+        );
+    }
+    assert_eq!(alerts(d).iter().filter(|a| !a.pending).count(), 3, "kept for review");
+    let out = d.tick(10_600);
+    assert!(notices(&out).iter().any(|n| matches!(n, hush_ipc::Notice::TemporaryModeEnded { mode, recorded: 3 } if mode == "Learning")));
+}
+
+#[test]
+fn away_mode_denies_while_locked() {
+    let mut r = rig();
+    let d = &mut r.d;
+    set(d, 10_000, |s| s.away_mode = true);
+    let (_, out) = d.handle_request(Request::SetLocked(true), 10_001);
+    assert_eq!(ext_mode(&out), Some(FilterMode::SilentDeny));
+    let Response::Status(st) = d.handle_request(Request::Status, 10_002).0 else { panic!() };
+    assert!(st.guard.away);
+    let (_, out) = d.handle_request(Request::SetLocked(false), 10_003);
+    assert_eq!(ext_mode(&out), Some(FilterMode::Alert));
+}
+
+#[test]
+fn smart_alerts_allow_servers_of_an_allowed_site() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let mut rule = Rule::new(0, Action::Allow, RemoteMatcher::Hosts(vec!["www.youtube.com".into()]));
+    rule.process = ProcessMatcher::Key(ProcessKey::Code(CodeId { team: None, signing_id: "com.apple.Safari".into() }));
+    d.handle_request(user_rule(rule), 10_000);
+    let out = d.handle_ext(ExtToDaemon::Flow { info: flow(1, "i.ytimg.com", 443), outcome: FlowOutcome::Paused }, 10_001);
+    assert_eq!(resolves(&out), vec![(1, Action::Allow)]);
+    assert!(alerts(d).iter().all(|a| !a.pending), "nothing waits");
+    d.tick(10_001);
+    assert_eq!(connections(d)[0].decided_by, DecidedBy::Smart);
+    let out = d.handle_ext(ExtToDaemon::Flow { info: flow(2, "tracker.example", 443), outcome: FlowOutcome::Paused }, 10_002);
+    assert!(resolves(&out).is_empty(), "other sites still ask");
+    set(d, 10_003, |s| s.smart_alerts = false);
+    let out = d.handle_ext(ExtToDaemon::Flow { info: flow(3, "i.ytimg.com", 443), outcome: FlowOutcome::Paused }, 10_004);
+    assert!(resolves(&out).is_empty(), "can be switched off");
+}
+
+#[test]
+fn kill_switch_rules_follow_the_vpn() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let has_kill = |d: &Daemon| d.rule_set().rules.iter().any(|r| r.id.0 == crate::guard::ids::KILL_DENY);
+    assert!(!has_kill(d));
+    let out = set(d, 10_000, |s| s.kill_switch = hush_core::KillSwitch::Always);
+    assert!(has_kill(d));
+    assert!(notices(&out).iter().any(|n| matches!(n, hush_ipc::Notice::KillSwitch { active: true })));
+    d.network.tunnel = Some("utun4".into());
+    d.refresh_guard(10_001);
+    assert!(!has_kill(d), "VPN up");
+}
+
+#[test]
+fn untrusted_networks_are_announced_once() {
+    let mut r = rig();
+    let d = &mut r.d;
+    set(d, 10_000, |s| s.trusted_networks = vec!["Home".into()]);
+    let info = |ssid: &str| NetworkInfo { ssid: Some(ssid.into()), gateway_mac: None, dns_domains: Vec::new() };
+    let (_, out) = d.handle_request(Request::NetworkChanged(info("Home")), 10_001);
+    assert!(notices(&out).is_empty());
+    let (_, out) = d.handle_request(Request::NetworkChanged(info("Airport")), 10_002);
+    assert!(
+        notices(&out).iter().any(|n| matches!(n, hush_ipc::Notice::UntrustedNetwork { ssid, kill_switch: false } if ssid == "Airport"))
+    );
+    d.handle_request(Request::NetworkChanged(info("Home")), 10_003);
+    let (_, out) = d.handle_request(Request::NetworkChanged(info("Airport")), 10_004);
+    assert!(notices(&out).is_empty(), "not again within half an hour");
+}
+
+#[test]
+fn undo_reverts_new_changed_and_deleted_rules() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let Response::Rule(rec) = d.handle_request(user_rule(Rule::new(0, Action::Deny, RemoteMatcher::Hosts(vec!["a.example".into()]))), 1).0
+    else {
+        panic!()
+    };
+    let id = rec.rule.id;
+    let mut changed = (*rec).clone();
+    changed.rule.action = Action::Allow;
+    d.handle_request(Request::PutRule(Box::new(changed)), 2);
+    d.handle_request(Request::DeleteRules(vec![id]), 3);
+    let Response::Status(st) = d.handle_request(Request::Status, 4).0 else { panic!() };
+    assert_eq!(st.undo.as_deref(), Some("Delete rule"));
+    let rule = |d: &mut Daemon| match d.handle_request(Request::ListRules, 5).0 {
+        Response::Rules(r) => r.into_iter().find(|x| x.rule.id == id).map(|x| x.rule.action),
+        _ => panic!(),
+    };
+    d.handle_request(Request::Undo, 5);
+    assert_eq!(rule(d), Some(Action::Allow), "deletion undone");
+    d.handle_request(Request::Undo, 6);
+    assert_eq!(rule(d), Some(Action::Deny), "change undone");
+    d.handle_request(Request::Undo, 7);
+    assert_eq!(rule(d), None, "creation undone");
+    assert!(matches!(d.handle_request(Request::Undo, 8).0, Response::Error(_)));
+    assert!(d.store.rules().unwrap().iter().all(|r| r.rule.id != id), "the store agrees");
+}
+
+#[test]
+fn first_connections_and_blocked_sites_notify() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let out = d.handle_ext(ExtToDaemon::Flow { info: flow(1, "a.example", 443), outcome: FlowOutcome::Silent(Action::Allow) }, 10_000);
+    assert!(notices(&out).iter().any(|n| matches!(n, hush_ipc::Notice::FirstConnection { server, .. } if server == "a.example")));
+    let out = d.handle_ext(ExtToDaemon::Flow { info: flow(2, "b.example", 443), outcome: FlowOutcome::Silent(Action::Allow) }, 10_001);
+    assert!(notices(&out).is_empty(), "only the first time");
+    let dns = |name: &str, blocked: &str| hush_ipc::DnsRecord {
+        ts: 10_002,
+        app: Some("Safari".into()),
+        name: name.into(),
+        qtype: "A".into(),
+        rcode: "NOERROR".into(),
+        answers: vec![],
+        resolver: "x".into(),
+        millis: 1,
+        blocked: Some(blocked.into()),
+    };
+    let out = d.handle_ext(ExtToDaemon::Dns(dns("www.adult.example", "rule:5")), 10_002);
+    assert!(notices(&out).iter().any(|n| matches!(n, hush_ipc::Notice::Blocked { name, .. } if name == "adult.example")));
+    let out = d.handle_ext(ExtToDaemon::Dns(dns("cdn.adult.example", "rule:5")), 10_003);
+    assert!(notices(&out).is_empty(), "one notice per site");
+}
+
+#[test]
+fn data_limits_warn_and_block_until_midnight() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let now = 1_797_364_800;
+    let key = ProcessKey::Code(CodeId { team: None, signing_id: "com.apple.Safari".into() });
+    set(d, now, |s| s.data_limits = vec![hush_core::DataLimit { app: key, name: "Safari".into(), daily_mb: 100, block: true }]);
+    d.handle_ext(ExtToDaemon::Flow { info: flow(1, "big.example", 443), outcome: FlowOutcome::Silent(Action::Allow) }, now);
+    d.handle_ext(ExtToDaemon::Stats { flow_id: 1, bytes_in: 150_000_000, bytes_out: 0 }, now + 1);
+    let mut out = d.tick(now + 2);
+    out.extend(d.check_usage(now + 120));
+    let n = notices(&out);
+    assert!(n.iter().any(|n| matches!(n, hush_ipc::Notice::DataLimit { blocked: true, megabytes: 150, .. })), "{n:?}");
+    let block = d.rules.iter().find(|r| r.meta.notes == DATA_LIMIT_NOTE).expect("a blocking rule");
+    assert_eq!(block.rule.expires_at, Some(local_midnight(now, 0) + 86_400));
+    assert!(notices(&d.check_usage(now + 240)).is_empty(), "once a day");
+}
+
+#[test]
+fn uploads_warn_once_an_hour() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let now = 1_797_364_800;
+    set(d, now, |s| s.upload_alert_mb = 50);
+    d.handle_ext(ExtToDaemon::Flow { info: flow(1, "upload.example", 443), outcome: FlowOutcome::Silent(Action::Allow) }, now);
+    d.handle_ext(ExtToDaemon::Stats { flow_id: 1, bytes_in: 0, bytes_out: 80_000_000 }, now + 1);
+    let mut out = d.tick(now + 2);
+    out.extend(d.check_usage(now + 61));
+    assert!(notices(&out).iter().any(|n| matches!(n, hush_ipc::Notice::Upload { megabytes: 80, .. })));
+    assert!(notices(&d.check_usage(now + 122)).is_empty());
+}
+
+#[test]
+fn daily_backups_can_be_listed_and_restored() {
+    let mut r = rig();
+    let d = &mut r.d;
+    d.backups_dir = r.dir.join("backups");
+    d.handle_request(user_rule(Rule::new(0, Action::Deny, RemoteMatcher::Hosts(vec!["keep.example".into()]))), 1);
+    assert!(d.daily_backup(d.last_backup_day * 86_400 + 86_400 + 5).is_empty());
+    let list = match d.handle_request(Request::ListBackups, 0).0 {
+        Response::Backups(b) => b,
+        r => panic!("{r:?}"),
+    };
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].rules, 1);
+    let ids: Vec<RuleId> = d.rules.iter().map(|r| r.rule.id).collect();
+    d.handle_request(Request::DeleteRules(ids), 2);
+    assert!(d.rules.is_empty());
+    assert!(matches!(d.handle_request(Request::RestoreBackup(list[0].name.clone()), 3).0, Response::Ok));
+    assert_eq!(d.rules.len(), 1);
+    assert!(matches!(d.handle_request(Request::RestoreBackup("../etc/passwd".into()), 4).0, Response::Error(_)));
+}
+
+#[test]
+fn browser_helper_labels_connections_with_their_page() {
+    let mut r = rig();
+    let d = &mut r.d;
+    d.handle_request(
+        Request::BrowserVisits(vec![hush_ipc::BrowserVisit {
+            browser: "chrome".into(),
+            site: "youtube.com".into(),
+            host: "i.ytimg.com".into(),
+            ts: 10_000,
+        }]),
+        10_000,
+    );
+    d.handle_ext(ExtToDaemon::Flow { info: flow(1, "i.ytimg.com", 443), outcome: FlowOutcome::Silent(Action::Allow) }, 10_001);
+    assert_eq!(connections(d)[0].site.as_deref(), Some("youtube.com"));
+}
+
+#[test]
+fn quiet_services_rule_is_built_in_and_optional() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let quiet = |d: &Daemon| d.rule_set().rules.iter().any(|r| r.id.0 == crate::guard::ids::QUIET);
+    assert!(quiet(d), "on by default");
+    set(d, 1, |s| s.quiet_system = false);
+    assert!(!quiet(d));
+    assert!(d.app_groups.iter().any(|g| g.group.id == crate::guard::MACOS_SERVICES_GROUP));
+}
+
+#[test]
+fn settings_changes_reach_the_extension() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let out = set(d, 1, |s| s.block_unencrypted = true);
+    assert!(out.iter().any(|e| matches!(e, Effect::ToExt(DaemonToExt::Chunk { .. }))), "the new built-in rules are sent");
+}
+
+#[test]
+fn blocked_countries_become_a_generated_list() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let out = set(d, 1, |s| s.blocked_countries = vec!["KP".into()]);
+    assert!(out.iter().any(|e| matches!(e, Effect::BuildCountries(c) if c == &vec!["KP".to_owned()])));
+    let nets = vec!["175.45.176.0/22".parse().unwrap()];
+    d.countries_built(vec!["KP".into()], Ok(nets), 2);
+    let list = d.lists.iter().find(|l| l.category == COUNTRY_CATEGORY).expect("generated").clone();
+    assert!(list.enabled && list.entries == 1 && list.name.contains("KP"));
+    let engine = Engine::build(&d.full_rule_set()).unwrap().0;
+    let app = safari().identity;
+    let c = Connection {
+        app: &app,
+        helper: None,
+        direction: Direction::Outgoing,
+        protocol: 6,
+        remote_ip: "175.45.176.10".parse().unwrap(),
+        port: 443,
+        hostname: None,
+    };
+    assert_eq!(engine.decide(&c, 3).map(|x| x.action), Some(Action::Deny));
+    // A stale result for older settings is ignored.
+    d.countries_built(vec!["RU".into()], Ok(vec![]), 4);
+    assert_eq!(d.lists.iter().filter(|l| l.category == COUNTRY_CATEGORY).count(), 1);
+    set(d, 5, |s| s.blocked_countries.clear());
+    d.countries_built(Vec::new(), Ok(Vec::new()), 6);
+    assert!(d.lists.iter().all(|l| l.category != COUNTRY_CATEGORY), "removed when no country is blocked");
 }

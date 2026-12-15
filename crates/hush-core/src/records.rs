@@ -446,6 +446,100 @@ pub struct Settings {
     /// Block plain-text protocols (HTTP, FTP, Telnet, POP3, IMAP) to the internet.
     #[serde(default)]
     pub block_unencrypted: bool,
+    /// Allow servers of a site the app is already allowed to use (i.ytimg.com
+    /// after youtube.com) instead of holding them for an answer.
+    #[serde(default = "yes")]
+    pub smart_alerts: bool,
+    /// macOS's own background services never ask (a built-in allow rule your rules override).
+    #[serde(default = "yes")]
+    pub quiet_system: bool,
+    /// Allow everything not denied by a rule or list until then (snooze).
+    #[serde(default)]
+    pub snooze_until: Option<UnixTime>,
+    /// Learning mode: allow and record everything until then.
+    #[serde(default)]
+    pub learning_until: Option<UnixTime>,
+    /// While the screen is locked, new connections not allowed by a rule are denied.
+    #[serde(default)]
+    pub away_mode: bool,
+    /// Block the internet when no VPN tunnel is up.
+    #[serde(default)]
+    pub kill_switch: KillSwitch,
+    /// The kill switch is paused until then (for a Wi-Fi sign-in page).
+    #[serde(default)]
+    pub kill_switch_paused_until: Option<UnixTime>,
+    /// Wi-Fi networks you trust (home, office). Any other network is untrusted.
+    #[serde(default)]
+    pub trusted_networks: Vec<String>,
+    /// Countries (ISO codes) no app may connect to.
+    #[serde(default)]
+    pub blocked_countries: Vec<String>,
+    /// Daily data limits per app.
+    #[serde(default)]
+    pub data_limits: Vec<DataLimit>,
+    /// Warn when an app uploads more than this many MB within 10 minutes (0 = off).
+    #[serde(default = "upload_default")]
+    pub upload_alert_mb: u32,
+    /// Which notifications to show.
+    #[serde(default)]
+    pub notifications: Notifications,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn upload_default() -> u32 {
+    250
+}
+
+/// When the kill switch blocks the internet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KillSwitch {
+    /// Never.
+    #[default]
+    Off,
+    /// Whenever no VPN tunnel is up.
+    Always,
+    /// On untrusted Wi-Fi when no VPN tunnel is up.
+    UntrustedNetworks,
+}
+
+/// A daily data limit for one app.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataLimit {
+    /// The app.
+    pub app: crate::model::ProcessKey,
+    /// Its name, for display.
+    pub name: String,
+    /// Megabytes per day (download plus upload).
+    pub daily_mb: u32,
+    /// Block the app for the rest of the day once reached (otherwise warn only).
+    pub block: bool,
+}
+
+/// Notification choices.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Notifications {
+    /// An app goes online for the first time.
+    pub first_connection: bool,
+    /// An app uploads unusually much, or reaches its data limit.
+    pub uploads: bool,
+    /// A site was blocked (adult, malware, phishing, your rules).
+    pub blocked_sites: bool,
+    /// Protection was switched off (firewall, DNS proxy, service).
+    pub tamper: bool,
+    /// You joined an untrusted network, or the kill switch changed.
+    pub networks: bool,
+    /// Weekly privacy report.
+    pub weekly_report: bool,
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Notifications { first_connection: true, uploads: true, blocked_sites: true, tamper: true, networks: true, weekly_report: true }
+    }
 }
 
 impl DnsSettings {
@@ -493,6 +587,18 @@ impl Default for Settings {
             },
             approve_subscription_allows: true,
             block_unencrypted: false,
+            smart_alerts: true,
+            quiet_system: true,
+            snooze_until: None,
+            learning_until: None,
+            away_mode: false,
+            kill_switch: KillSwitch::Off,
+            kill_switch_paused_until: None,
+            trusted_networks: Vec::new(),
+            blocked_countries: Vec::new(),
+            data_limits: Vec::new(),
+            upload_alert_mb: 250,
+            notifications: Notifications::default(),
         }
     }
 }

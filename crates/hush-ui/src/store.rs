@@ -35,6 +35,8 @@ pub struct Data {
     pub rules_version: u64,
     /// Sounds requested by the daemon, drained by the sound player.
     pub sounds: Vec<(hush_core::Tone, u64)>,
+    /// Notices from the daemon, drained by the notifier.
+    pub notices: Vec<hush_ipc::Notice>,
 }
 
 /// Handle to the shared state.
@@ -205,6 +207,11 @@ fn apply(s: &Store, ev: Event) {
             Event::RulesChanged => d.rules_version += 1,
             Event::Sound { tone, bytes } => d.sounds.push((tone, bytes)),
             Event::Gap => d.status = None,
+            Event::Notice(n) => {
+                if d.notices.len() < 50 {
+                    d.notices.push(*n);
+                }
+            }
         }
     }
     s.changed();

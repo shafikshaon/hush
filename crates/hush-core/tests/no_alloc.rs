@@ -65,7 +65,7 @@ fn decide_does_not_allocate() {
         rules,
         app_groups: vec![AppGroup { id: GroupId(1), members: GroupMembers::PathPrefix("/Applications/".into()) }],
         blocklists: vec![Blocklist { id: ListId(1), enabled: true, domains: vec!["tracker.test".into()], ..Blocklist::default() }],
-        network: NetworkContext { dns_servers: vec![ip("9.9.9.9")], local_networks: vec!["192.168.1.0/24".parse().unwrap()] },
+        network: NetworkContext { dns_servers: vec![ip("9.9.9.9")], local_networks: vec!["192.168.1.0/24".parse().unwrap()], tunnel: None },
         ..RuleSet::default()
     };
     let (engine, _) = Engine::build(&set).unwrap();

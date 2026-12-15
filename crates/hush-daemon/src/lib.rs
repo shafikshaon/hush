@@ -5,6 +5,7 @@
 //! network. [`sim`] is a stand-in extension for development and tests.
 
 pub mod cli;
+pub mod guard;
 pub mod names;
 pub mod runtime;
 pub mod sim;

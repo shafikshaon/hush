@@ -2374,7 +2374,9 @@ dependencies = [
 name = "hush-geoip"
 version = "0.3.1"
 dependencies = [
+ "hush-core",
  "hush-ipc",
+ "ipnetwork",
  "maxminddb",
  "serde",
 ]
@@ -2445,6 +2447,7 @@ dependencies = [
  "objc2-network-extension",
  "objc2-service-management",
  "objc2-system-extensions",
+ "objc2-user-notifications",
  "rfd 0.18.0",
  "serde",
  "serde_json",
@@ -3710,6 +3713,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7902ac02859fc1f7045f8b598c63f1ae0cc7efeaa06a9bc9f3d9a3c955974fa4"
 dependencies = [
  "objc2",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-user-notifications"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
+dependencies = [
+ "bitflags 2.13.2",
+ "block2",
+ "objc2",
+ "objc2-core-location",
  "objc2-foundation",
 ]
 

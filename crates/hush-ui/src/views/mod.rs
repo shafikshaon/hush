@@ -7,21 +7,72 @@ use crate::store::{Store, store};
 
 mod about;
 mod alert_window;
-mod alerts;
+pub(crate) mod alerts;
 mod blocklists;
 pub mod control_center;
 mod dns;
 mod live;
 pub(crate) mod menu;
 pub mod monitor;
+mod network;
 mod profiles;
 pub(crate) mod rules;
 mod security;
 mod settings;
 #[cfg(target_os = "macos")]
 mod setup_page;
+pub(crate) mod why;
 
 pub(crate) const CSS: &str = include_str!("style.css");
+
+/// Seconds since 1970.
+pub(crate) fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Seconds east of UTC for local time, read once.
+pub(crate) fn utc_offset() -> i64 {
+    static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *OFFSET.get_or_init(|| {
+        let out = std::process::Command::new("/bin/date").arg("+%z").output().ok();
+        let t = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
+        let (sign, d) = match t.as_bytes().first() {
+            Some(b'-') => (-1, &t[1..]),
+            Some(b'+') => (1, &t[1..]),
+            _ => return 0,
+        };
+        if d.len() != 4 {
+            return 0;
+        }
+        sign * (d[..2].parse::<i64>().unwrap_or(0) * 3600 + d[2..].parse::<i64>().unwrap_or(0) * 60)
+    })
+}
+
+/// "14:05" in local time.
+pub(crate) fn local_clock(ts: u64) -> String {
+    let t = i64::try_from(ts).unwrap_or(0) + utc_offset();
+    let m = t.rem_euclid(86_400) / 60;
+    format!("{:02}:{:02}", m / 60, m % 60)
+}
+
+/// Starts or stops a temporary mode: snooze or learning for `minutes` (0 stops).
+pub(crate) fn set_temporary(s: &Store, learning: bool, minutes: u64, menu: menu::Menu) {
+    let s = s.clone();
+    spawn(async move {
+        let until = (minutes > 0).then(|| now() + minutes * 60);
+        let r = network::update_settings(&s, move |st| if learning { st.learning_until = until } else { st.snooze_until = until }).await;
+        match (r, until) {
+            (Err(e), _) => menu.toast(e),
+            (Ok(()), Some(t)) => menu.toast(format!("{} until {}", if learning { "Learning" } else { "Snoozed" }, local_clock(t))),
+            (Ok(()), None) => menu.toast(format!("{} stopped", if learning { "Learning" } else { "Snooze" })),
+        }
+    });
+}
+
+/// A rule in a few words: "Deny Safari → example.com".
+pub(crate) fn rules_text(r: &hush_core::RuleRecord) -> String {
+    format!("{:?} {} → {}", r.rule.action, rules::describe_process(&r.rule.process, &[]), rules::describe_remote(&r.rule.remote))
+}
 
 /// Opens the main window and runs the app.
 pub fn launch() {
@@ -76,6 +127,8 @@ pub(crate) enum Command {
     Show(Page),
     /// Switch the filter mode.
     Mode(hush_core::FilterMode),
+    /// Snooze (false) or learn (true) for minutes; 0 stops.
+    Temporary(bool, u64),
     /// Quit the app (protection continues: the service and extension keep running).
     Quit,
 }
@@ -116,6 +169,66 @@ pub(crate) async fn read_filter_state() -> Option<bool> {
     Some(true)
 }
 
+/// Protection pieces watched for tamper alerts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Protection {
+    filter: Option<bool>,
+    proxy: Option<bool>,
+    service: Option<bool>,
+}
+
+impl Protection {
+    /// What was on before and is off now.
+    pub(crate) fn lost(&self, now: &Protection) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.filter == Some(true) && now.filter == Some(false) {
+            out.push("Hush's firewall");
+        }
+        if self.proxy == Some(true) && now.proxy == Some(false) {
+            out.push("DNS protection");
+        }
+        if self.service == Some(true) && now.service == Some(false) {
+            out.push("Hush's background service");
+        }
+        out
+    }
+}
+
+/// Whether DNS protection is working: None when it is not wanted.
+async fn read_proxy_state(s: &Store) -> Option<bool> {
+    let hush_ipc::Response::Settings(st) = s.call(hush_ipc::Request::GetSettings).await else { return None };
+    if !st.dns.needs_proxy() {
+        return None;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::setup::dns_proxy_enabled(tx);
+        for _ in 0..20 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if let Ok(crate::setup::SetupEvent::DnsProxy(on)) = rx.try_recv() {
+                return Some(on);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Protection;
+
+    #[test]
+    fn tamper_detection_reports_only_losses() {
+        let on = Protection { filter: Some(true), proxy: Some(true), service: Some(true) };
+        let off = Protection { filter: Some(false), proxy: Some(false), service: Some(false) };
+        assert_eq!(on.lost(&off).len(), 3);
+        assert!(off.lost(&on).is_empty(), "turning on is not tampering");
+        let unknown = Protection { filter: None, proxy: None, service: Some(true) };
+        assert!(on.lost(&unknown).is_empty(), "not knowing is not losing");
+    }
+}
+
 /// Turns the content filter on and re-reads its state.
 pub(crate) fn turn_filter_on(state: FilterState, menu: menu::Menu) {
     #[cfg(target_os = "macos")]
@@ -146,6 +259,7 @@ pub(crate) enum Page {
     Dns,
     Profiles,
     Settings,
+    Network,
     Setup,
     About,
 }
@@ -192,6 +306,64 @@ fn use_background() {
             }
         });
     }
+    // Notifications for notices from the service.
+    {
+        let s = s.clone();
+        use_future(move || {
+            let s = s.clone();
+            async move {
+                crate::notify::request_permission();
+                let mut prefs = hush_core::Notifications::default();
+                let mut last_prefs = 0u64;
+                loop {
+                    let notices = std::mem::take(&mut s.data().notices);
+                    if !notices.is_empty() {
+                        let version = s.data().rules_version;
+                        if version != last_prefs {
+                            if let hush_ipc::Response::Settings(st) = s.call(hush_ipc::Request::GetSettings).await {
+                                prefs = st.notifications.clone();
+                            }
+                            last_prefs = version;
+                        }
+                    }
+                    for (i, n) in notices.into_iter().enumerate().take(5) {
+                        let reputation = match &n {
+                            hush_ipc::Notice::FirstConnection { app, .. } => {
+                                let (path, signed) = (app.path.clone(), app.code_id.is_some());
+                                tokio::task::spawn_blocking(move || crate::notify::assess(&path, signed)).await.ok()
+                            }
+                            _ => None,
+                        };
+                        if let Some((title, body)) = crate::notify::text(&n, &prefs, reputation.as_deref()) {
+                            crate::notify::post(&format!("hush-{}-{i}", title.len()), &title, &body);
+                        }
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                }
+            }
+        });
+    }
+    // Away mode: tell the service when the screen locks or unlocks.
+    {
+        let s = s.clone();
+        use_future(move || {
+            let s = s.clone();
+            async move {
+                let mut last = None;
+                loop {
+                    let locked = tokio::task::spawn_blocking(crate::notify::screen_locked).await.ok().flatten();
+                    if let Some(l) = locked
+                        && locked != last
+                        && s.data().connected
+                        && !matches!(s.call(hush_ipc::Request::SetLocked(l)).await, hush_ipc::Response::Error(_))
+                    {
+                        last = locked;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                }
+            }
+        });
+    }
     // Network changes, for automatic profile switching.
     {
         let s = s.clone();
@@ -230,17 +402,38 @@ fn App() -> Element {
         crate::setup::refresh_configurations(tx);
     });
     let menu = menu::provide();
+    why::provide();
     let filter = use_context_provider(|| FilterState(Signal::new(None)));
-    use_future(move || async move {
-        loop {
-            let on = read_filter_state().await;
-            if on.is_some() && *filter.0.peek() != on {
-                let mut sig = filter.0;
-                sig.set(on);
+    // Firewall state, and tamper alerts: protection that was on and went off.
+    {
+        let s = s.clone();
+        use_future(move || {
+            let s = s.clone();
+            async move {
+                let mut was = Protection::default();
+                loop {
+                    let on = read_filter_state().await;
+                    if on.is_some() && *filter.0.peek() != on {
+                        let mut sig = filter.0;
+                        sig.set(on);
+                    }
+                    let now = Protection { filter: on, proxy: read_proxy_state(&s).await, service: Some(s.data().connected) };
+                    let tamper = match s.call(hush_ipc::Request::GetSettings).await {
+                        hush_ipc::Response::Settings(st) => st.notifications.tamper,
+                        _ => true,
+                    };
+                    if tamper {
+                        for what in was.lost(&now) {
+                            let (title, body) = crate::notify::tamper_text(what);
+                            crate::notify::post(&format!("hush-tamper-{what}"), &title, &body);
+                        }
+                    }
+                    was = now;
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                }
             }
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-        }
-    });
+        });
+    }
     let mut page = use_signal(|| Page::Security);
     // Commands from the menu bar menu.
     {
@@ -261,12 +454,14 @@ fn App() -> Element {
                                 menu.toast(e);
                             }
                         }
+                        Command::Temporary(learning, minutes) => set_temporary(&s, learning, minutes, menu),
                         Command::Quit => std::process::exit(0),
                     }
                 }
             }
         });
     }
+    let guard = s.data().status.as_ref().map(|st| st.guard.clone()).unwrap_or_default();
     let (connected, error, pending, ext, mode, service_build) = {
         let d = s.data();
         (
@@ -308,6 +503,7 @@ fn App() -> Element {
                 {nav(Page::Rules, "Rules", 0)}
                 {nav(Page::Blocklists, "Blocklists", 0)}
                 {nav(Page::Dns, "DNS Protection", 0)}
+                {nav(Page::Network, "Network", 0)}
                 {nav(Page::Profiles, "Profiles", 0)}
                 {nav(Page::Settings, "Settings", 0)}
                 {nav(Page::Setup, "Setup", usize::from(setup_needed))}
@@ -329,6 +525,24 @@ fn App() -> Element {
                         button { class: "btn primary", onclick: move |_| turn_filter_on(filter, menu), "Turn on" }
                     }
                 }
+                if let Some(t) = guard.snooze_until.filter(|t| *t > now()) {
+                    div { class: "banner row",
+                        span { class: "grow", {format!("Snoozed until {}: everything not blocked by a rule or list is allowed.", local_clock(t))} }
+                        button { class: "btn", onclick: { let s = s.clone(); move |_| set_temporary(&s, false, 0, menu) }, "Resume protection" }
+                    }
+                }
+                if let Some(t) = guard.learning_until.filter(|t| *t > now()) {
+                    div { class: "banner row",
+                        span { class: "grow", {format!("Learning until {}: connections are allowed and recorded for review.", local_clock(t))} }
+                        button { class: "btn", onclick: { let s = s.clone(); move |_| set_temporary(&s, true, 0, menu) }, "Stop learning" }
+                    }
+                }
+                if guard.kill_switch_active && page() != Page::Network {
+                    div { class: "banner bad row",
+                        span { class: "grow", "Kill switch: the internet is blocked until a VPN connects." }
+                        button { class: "btn", onclick: move |_| page.set(Page::Network), "Details" }
+                    }
+                }
                 if outdated && page() != Page::About {
                     div { class: "banner row",
                         span { class: "grow", {format!("Hush {} is installed, but the background service is still running an older build. Restart it to finish updating.", app_build.version)} }
@@ -345,6 +559,7 @@ fn App() -> Element {
                     Page::Rules => rsx! { rules::Rules {} },
                     Page::Blocklists => rsx! { blocklists::Blocklists {} },
                     Page::Dns => rsx! { dns::Dns {} },
+                    Page::Network => rsx! { network::Network {} },
                     Page::Profiles => rsx! { profiles::Profiles {} },
                     Page::Settings => rsx! { settings::Settings {} },
                     Page::Setup => setup_view(),
@@ -352,6 +567,7 @@ fn App() -> Element {
                 }
             }
         }
+        why::WhyDialog {}
         menu::MenuLayer {}
     }
 }

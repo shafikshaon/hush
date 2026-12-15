@@ -119,8 +119,32 @@ pub fn Settings() -> Element {
             }
             label { "Unencrypted traffic" }
             label { input { r#type: "checkbox", checked: st.block_unencrypted, onchange: { let set = set.clone(); move |e: FormEvent| { let on = e.checked(); set(Box::new(move |s| s.block_unencrypted = on)); } } } " block plain HTTP, FTP, Telnet, POP3 and IMAP to the internet (local devices still work)" }
+            label { "Smart alerts" }
+            label { input { r#type: "checkbox", checked: st.smart_alerts, onchange: { let set = set.clone(); move |e: FormEvent| { let on = e.checked(); set(Box::new(move |s| s.smart_alerts = on)); } } } " allow servers of a site an app may already use (i.ytimg.com after youtube.com) instead of asking" }
+            label { "macOS services" }
+            label { input { r#type: "checkbox", checked: st.quiet_system, onchange: { let set = set.clone(); move |e: FormEvent| { let on = e.checked(); set(Box::new(move |s| s.quiet_system = on)); } } } " never ask about macOS's own background services (your rules still apply to them)" }
             label { "Subscriptions" }
             label { input { r#type: "checkbox", checked: st.approve_subscription_allows, onchange: { let set = set.clone(); move |e: FormEvent| { let on = e.checked(); set(Box::new(move |s| s.approve_subscription_allows = on)); } } } " hold new allow rules from subscriptions until I enable them" }
+        }
+        h2 { "Notifications" }
+        div { class: "card form small",
+            {
+                let n = st.notifications.clone();
+                let rows: [NotifyRow; 6] = [
+                    ("An app goes online for the first time (with its signature check)", n.first_connection, |x, v| x.first_connection = v),
+                    ("Unusual uploads and data limits", n.uploads, |x, v| x.uploads = v),
+                    ("A site is blocked (adult, malware, phishing, your rules; not ads)", n.blocked_sites, |x, v| x.blocked_sites = v),
+                    ("Protection is switched off (firewall, DNS, service)", n.tamper, |x, v| x.tamper = v),
+                    ("Untrusted Wi-Fi and the kill switch", n.networks, |x, v| x.networks = v),
+                    ("Weekly privacy report", n.weekly_report, |x, v| x.weekly_report = v),
+                ];
+                rsx! {
+                    for (label, on, apply) in rows {
+                        label { key: "{label}", "" }
+                        label { input { r#type: "checkbox", checked: on, onchange: { let set = set.clone(); move |e: FormEvent| { let v = e.checked(); set(Box::new(move |s| apply(&mut s.notifications, v))); } } } " {label}" }
+                    }
+                }
+            }
         }
         h2 { "Application groups" }
         for g in groups.clone() {
@@ -131,6 +155,7 @@ pub fn Settings() -> Element {
                     GroupMembers::PathPrefix(p) => format!("everything under {p}"),
                     GroupMembers::PathContains(p) => format!("everything in …{p}…"),
                     GroupMembers::Keys(k) => format!("{} programs", k.len()),
+                    GroupMembers::AppleServices => "macOS's own background services".to_string(),
                 }} }
                 if !g.builtin { button { class: "btn tiny", onclick: { let call = call.clone(); move |_| call(Request::DeleteAppGroup(g.group.id)) }, "Delete" } }
             }
@@ -169,12 +194,51 @@ pub fn Settings() -> Element {
             }); } }, "Restore…" }
             button { class: "btn deny", onclick: { let call = call.clone(); move |_| call(Request::ClearHistory) }, "Erase history" }
         }
+        AutoBackups {}
         h2 { "About" }
         div { class: "card small muted",
-            div { {format!("Hush {}", env!("CARGO_PKG_VERSION"))} }
+            div { {format!("Hush {}", hush_core::product::running_build().display())} }
             div { "IP Geolocation by DB-IP (db-ip.com), CC BY 4.0. Map: Made with Natural Earth (public domain)." }
             div { "Blocklists belong to their publishers; licenses are shown on the Blocklists page." }
             div { "Hush is a privacy tool, not a security boundary: software with administrator or kernel access can bypass it." }
+        }
+    }
+}
+
+/// A notification choice: label, current value, setter.
+type NotifyRow = (&'static str, bool, fn(&mut hush_core::Notifications, bool));
+
+/// The service's automatic daily rule backups, with restore.
+#[component]
+fn AutoBackups() -> Element {
+    let s = use_store();
+    let menu = super::menu::use_menu();
+    let version = s.data().rules_version;
+    let list = {
+        let s = s.clone();
+        use_resource(move || {
+            let s = s.clone();
+            async move {
+                let _ = version;
+                match s.call(Request::ListBackups).await {
+                    Response::Backups(b) => b,
+                    _ => Vec::new(),
+                }
+            }
+        })
+    };
+    let backups = list.read().clone().unwrap_or_default();
+    rsx! {
+        div { class: "card small",
+            b { "Automatic daily backups" }
+            div { class: "muted", "Hush saves your rules and settings once a day and keeps two weeks. Restoring replaces your current rules (undo is not possible across a restore)." }
+            if backups.is_empty() { div { class: "muted", "None yet: the first one is made within a day." } }
+            for b in backups {
+                div { class: "row", key: "{b.name}",
+                    span { class: "grow", {format!("{} · {} rules", b.name.trim_start_matches("rules-").trim_end_matches(".json"), b.rules)} }
+                    button { class: "btn tiny", onclick: { let s = s.clone(); let name = b.name.clone(); move |_| menu.call(&s, Request::RestoreBackup(name.clone()), "Backup restored") }, "Restore" }
+                }
+            }
         }
     }
 }

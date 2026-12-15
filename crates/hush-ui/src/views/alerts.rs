@@ -10,7 +10,7 @@ use super::use_store;
 use crate::sites::{GAP_SECS, Visit, visits};
 
 /// Answers one alert for a whole domain (or address) for this app, forever.
-fn domain_answer(action: Action, domain: &str, is_name: bool) -> AlertAnswer {
+pub(crate) fn domain_answer(action: Action, domain: &str, is_name: bool) -> AlertAnswer {
     AlertAnswer {
         action,
         process: ProcessScope::ThisApp,

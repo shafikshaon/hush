@@ -323,6 +323,12 @@ fn dns_menu(s: &crate::store::Store, menu: super::menu::Menu, r: &DnsRecord, sea
     let name = r.name.trim_end_matches('.').to_owned();
     let site = hush_core::name::registrable_domain(&name);
     let mut v = Vec::new();
+    let why = super::why::use_why_untracked();
+    let subject = super::why::Subject::Lookup(Box::new(r.clone()));
+    v.push(Entry::item(if r.blocked.is_some() { "Why was this blocked?" } else { "Explain this lookup" }, move || {
+        why.open(subject.clone())
+    }));
+    v.push(Entry::Sep);
     let rule = |domain: &str, action: Action, label: String, done: &'static str| {
         let rec = policy_rule(domain, action);
         let s = s.clone();

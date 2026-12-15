@@ -35,6 +35,7 @@ objc2-foundation = "0.3.2"
 objc2-network-extension = "0.3.2"
 objc2-service-management = "0.3.2"
 objc2-system-extensions = "0.3.2"
+objc2-user-notifications = "0.3.2"
 
 [lints]
 workspace = true

@@ -214,3 +214,25 @@ mod tests {
         assert_eq!(parse_resolv_conf(text), vec!["192.168.1.1".parse::<IpAddr>().unwrap(), "fe80::1".parse().unwrap()]);
     }
 }
+
+/// The tunnel interface (utun, ipsec, ppp) carrying the default route, if a VPN is up.
+pub fn default_tunnel() -> Option<String> {
+    let out = std::process::Command::new("/sbin/route").args(["-n", "get", "default"]).output().ok()?;
+    parse_default_tunnel(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Parses `route -n get default` for a tunnel interface.
+pub fn parse_default_tunnel(text: &str) -> Option<String> {
+    let iface = text.lines().find_map(|l| l.trim().strip_prefix("interface:"))?.trim();
+    ["utun", "ipsec", "ppp", "tun"].iter().any(|p| iface.starts_with(p)).then(|| iface.to_owned())
+}
+
+#[cfg(test)]
+mod tunnel_tests {
+    #[test]
+    fn finds_vpn_tunnels() {
+        assert_eq!(super::parse_default_tunnel("   route to: default\n  interface: utun4\n").as_deref(), Some("utun4"));
+        assert_eq!(super::parse_default_tunnel("  interface: en0\n"), None);
+        assert_eq!(super::parse_default_tunnel("route: writing to routing socket: not in table\n"), None);
+    }
+}
