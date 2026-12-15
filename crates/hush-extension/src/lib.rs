@@ -502,6 +502,10 @@ pub unsafe extern "C" fn hush_ext_dns_query(
     let app = identity.as_ref().map(|p| p.identity.path.rsplit('/').next().unwrap_or("").to_owned());
     let engine = ext.dns.read().ok().and_then(|d| d.clone());
     // Rules and blocklists apply to lookups when DNS filtering is on.
+    let trusted = match (&engine, &identity) {
+        (Some(e), Some(p)) => e.settings().trusted_apps.iter().any(|k| p.identity.has_key(k)),
+        _ => false,
+    };
     let rule_block = match (&engine, hush_dns::qname(&q)) {
         (Some(e), Some(name)) if e.settings().filtering => {
             let who = identity.map(|p| p.identity).unwrap_or(hush_core::ProcessIdentity {
@@ -516,7 +520,7 @@ pub unsafe extern "C" fn hush_ext_dns_query(
     };
     ext.runtime.spawn(async move {
         let result = match &engine {
-            Some(e) => e.answer(&q, original, rule_block).await,
+            Some(e) => e.answer(&q, original, rule_block, trusted).await,
             // Encrypted DNS is off (or not configured yet): pass the query through unchanged.
             None => match original {
                 Some(o) => hush_dns::plain_udp(&q, o).await.map(|a| hush_dns::Answered {

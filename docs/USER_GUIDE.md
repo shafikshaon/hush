@@ -75,15 +75,36 @@ Lists deny outgoing connections for every app.
 
 You can add your own lists by URL (hosts, domain, address, adblock or `.lsrules` format), or type one. A rule you create for the same server overrides a list.
 
-## Encrypted DNS
+## Security Checkup
 
-The **DNS** page sends every lookup to the chosen resolver over HTTPS, TLS or QUIC, with an optional fallback. Presets:
+The first page lists every protection, green, amber or red, with a fix button. **Turn on all protections** switches on everything Hush can.
 
-- **Quad9, Cloudflare and Mullvad**
-- **AdGuard (blocks ads)**
-- **AdGuard Family (also blocks adult content)**
+The checkup also shows:
+- **FileVault:** whether Hush's history is encrypted on disk.
+- **macOS firewall:** whether it blocks incoming connections.
+- **VPN tunnel:** whether one is carrying your traffic.
 
-Names that your VPN or company network handles, plus `.local`, single-label and private reverse lookups, keep using the network's resolver. If both resolvers fail, Hush uses the network's resolver (for hotel and airport sign-in pages) unless you turn that off. The page shows each resolver's success rate and speed, and a searchable lookup log.
+Hush encrypts DNS and blocks plain-text traffic. Hiding *which* servers you use from your Wi-Fi or provider needs a VPN such as Cloudflare WARP.
+
+## DNS Protection
+
+The system DNS proxy turns on as soon as any of these is on:
+
+- **Filtering:** blocked names get 0.0.0.0 before any connection is made. Choose categories (malware, phishing, ads and trackers, adult, gambling, social media) and add your own **block** or **always allow** domains.
+- **Safe browsing:** SafeSearch on Google and Bing; YouTube Restricted Mode, moderate or strict.
+- **Bypass protection:** apps cannot use their own DNS, whether DoH services, DNS over TLS/QUIC, iCloud Private Relay or Firefox's automatic DoH. Add VPN clients that need their own DNS as **trusted network apps** (Security Checkup).
+- **Rebinding protection:** public names cannot point at your local network.
+- **Encryption:** lookups go to the chosen resolver (Quad9, Cloudflare, Mullvad, AdGuard, AdGuard Family) over HTTPS, TLS or QUIC, with a fallback. VPN and local names keep using the network's resolver.
+
+Also on the page:
+- **Last 24 hours:** lookups, the blocked share, reasons, the most blocked names, and the apps that ask most.
+- **Lookups:** a searchable log with a "blocked only" filter.
+
+Browsers cache answers: restart the browser after changing these settings.
+
+## Reviewing by site visit
+
+In **Alerts & Review → By site visit**, each page load is one card. For example, "Google Chrome opened youtube.com" lists `youtube.com`, `ytimg.com`, `googlevideo.com` and the rest. Tick what you want, then **Allow checked** or **Allow checked, deny the rest**. Rules apply to that app, for the whole domain. **Network Monitor → By site visit** shows the same grouping for all traffic. The grouping is a best guess from timing: two sites loading at the same moment can share a card.
 
 ## Profiles
 

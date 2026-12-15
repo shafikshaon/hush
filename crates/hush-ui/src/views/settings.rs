@@ -117,6 +117,8 @@ pub fn Settings() -> Element {
                 }
                 for t in Tone::ALL { button { class: "btn tiny", onclick: move |_| crate::tones::play(t, 20_000_000), {format!("▶ {t:?}")} } }
             }
+            label { "Unencrypted traffic" }
+            label { input { r#type: "checkbox", checked: st.block_unencrypted, onchange: { let set = set.clone(); move |e: FormEvent| { let on = e.checked(); set(Box::new(move |s| s.block_unencrypted = on)); } } } " block plain HTTP, FTP, Telnet, POP3 and IMAP to the internet (local devices still work)" }
             label { "Subscriptions" }
             label { input { r#type: "checkbox", checked: st.approve_subscription_allows, onchange: { let set = set.clone(); move |e: FormEvent| { let on = e.checked(); set(Box::new(move |s| s.approve_subscription_allows = on)); } } } " hold new allow rules from subscriptions until I enable them" }
         }

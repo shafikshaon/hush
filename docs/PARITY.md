@@ -115,6 +115,22 @@ Status:
 | 3.7.7 | Searchable lookup log linked to apps | done | `dns_search`; live log from DNS observation |
 | 3.7.8 | System DNS integration (DNS proxy, split DNS, captive portals) | done* | `routes_local_and_split_names`; proxy builds and activates, but has not been switched on on this Mac yet |
 
+## Beyond parity: DNS protection, encrypted traffic, review by site
+
+| ID | Feature | Status | Test or evidence |
+|---|---|---|---|
+| X.1 | DNS filtering with your rules and blocklists (0.0.0.0 / ::), per asking app | done | `dns_blocks_only_name_rules_for_any_port`, `policies_answer_without_the_network` |
+| X.2 | Categories: malware, phishing, ads & trackers, adult, gambling, social media | done | `catalog()`; `catalog_is_merged_into_existing_installs` |
+| X.3 | Your own DNS allow and block domains | done | DNS Protection page (rules for every app) |
+| X.4 | SafeSearch (Google, Bing) and YouTube Restricted Mode | done | `special_names`, `safe_search_rewrites_google` (live) |
+| X.5 | Bypass protection: DoH/DoT/DoQ services, port 853, iCloud Private Relay, Firefox canary | done | `special_names`, `bypass_protection_adds_builtin_rules_and_dns_reasons_are_readable` |
+| X.6 | DNS rebinding protection | done | `detects_rebinding` |
+| X.7 | DNS analytics (24 h: blocked share, reasons, top names and apps) | done | `dns_stats_and_blocked_filter` |
+| X.8 | Block unencrypted connections (HTTP, FTP, Telnet, POP3, IMAP) | done | `unencrypted_block_spares_local_devices_and_trusted_apps` |
+| X.9 | Trusted network apps (VPN clients such as Cloudflare WARP) | done | Same test |
+| X.10 | Security Checkup (Hush, FileVault, macOS firewall, VPN tunnel) | done | `checkup_reflects_settings`, `parses_system_tools` |
+| X.11 | Review by site visit (group a page load's domains, allow/deny in one go) | done | `bursts_become_visits_labelled_by_the_first_site`, `review_items_can_be_dismissed_but_waiting_ones_cannot` |
+
 ## 3.8 CLI
 
 | ID | Feature | Status | Test or evidence |

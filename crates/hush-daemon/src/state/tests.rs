@@ -475,3 +475,48 @@ fn review_items_can_be_dismissed_but_waiting_ones_cannot() {
     assert_eq!(left.len(), 1);
     assert!(left[0].pending);
 }
+
+#[test]
+fn unencrypted_block_spares_local_devices_and_trusted_apps() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let mut st = d.settings().clone();
+    st.block_unencrypted = true;
+    st.dns.block_bypass = true;
+    let warp = ProcessKey::Code(CodeId { team: Some("68WVV388M8".into()), signing_id: "CloudflareWARP".into() });
+    st.dns.trusted_apps = vec![warp.clone()];
+    d.handle_request(Request::SetSettings(Box::new(st)), 0);
+    let engine = Engine::build(&d.rule_set()).unwrap().0;
+    let safari = safari().identity;
+    let warp_app = ProcessIdentity {
+        path: "/Applications/Cloudflare WARP.app/Contents/Resources/CloudflareWARP".into(),
+        code_id: Some(CodeId { team: Some("68WVV388M8".into()), signing_id: "CloudflareWARP".into() }),
+        uid: 0,
+        is_system: true,
+    };
+    let c = |app: &ProcessIdentity, ip: &str, port, host: Option<&'static str>| {
+        engine
+            .decide(
+                &Connection {
+                    app,
+                    helper: None,
+                    direction: Direction::Outgoing,
+                    protocol: 6,
+                    remote_ip: ip.parse().unwrap(),
+                    port,
+                    hostname: host,
+                },
+                0,
+            )
+            .map(|d| d.action)
+    };
+    let safari = &safari;
+    assert_eq!(c(safari, "93.184.215.14", 80, None), Some(Action::Deny), "plain HTTP to the internet");
+    assert_eq!(c(safari, "93.184.215.14", 21, None), Some(Action::Deny), "FTP");
+    assert_eq!(c(safari, "192.168.1.1", 80, None), Some(Action::Allow), "router admin page");
+    assert_eq!(c(safari, "17.253.1.1", 80, Some("captive.apple.com")), Some(Action::Allow), "captive portal check");
+    assert_eq!(c(safari, "93.184.215.14", 443, None), None, "HTTPS untouched");
+    assert_eq!(c(&warp_app, "1.1.1.1", 443, None), Some(Action::Allow), "trusted app keeps its resolver");
+    assert_eq!(c(&warp_app, "162.159.1.1", 80, None), Some(Action::Allow), "trusted app keeps port 80");
+    assert_eq!(c(safari, "1.1.1.1", 443, None), Some(Action::Deny), "others do not");
+}

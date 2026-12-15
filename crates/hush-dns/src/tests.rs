@@ -49,11 +49,15 @@ async fn policies_answer_without_the_network() {
     let mut s = base();
     s.block_bypass = true;
     let e = DnsEngine::new(s);
-    let a = e.answer(&query("ads.test"), None, Some("Adult".into())).await.unwrap();
+    let a = e.answer(&query("ads.test"), None, Some("Adult".into()), false).await.unwrap();
     assert_eq!((a.via.as_str(), a.blocked.as_deref(), id_of(&a.answer)), ("Hush", Some("Adult"), 0x4242));
-    let nx = e.answer(&query("use-application-dns.net"), None, None).await.unwrap();
+    let nx = e.answer(&query("use-application-dns.net"), None, None, false).await.unwrap();
     assert_eq!(nx.blocked.as_deref(), Some("Bypass protection"));
     assert_eq!(nx.answer[3] & 0x0f, 3, "NXDOMAIN");
+    // A trusted app is not stopped by bypass protection (it would need the network here, so only check it is not blocked locally).
+    let trusted =
+        tokio::time::timeout(std::time::Duration::from_millis(200), e.answer(&query("use-application-dns.net"), None, None, true)).await;
+    assert!(!matches!(trusted, Ok(Ok(ref a)) if a.blocked.is_some()));
 }
 
 /// SafeSearch rewrite end to end over real DNS. `--ignored`.
@@ -65,7 +69,7 @@ async fn safe_search_rewrites_google() {
     s.safe_search = true;
     s.primary = preset("Quad9 (DoH)");
     let e = DnsEngine::new(s);
-    let a = e.answer(&query("www.google.com"), None, None).await.unwrap();
+    let a = e.answer(&query("www.google.com"), None, None, false).await.unwrap();
     assert_eq!(a.blocked.as_deref(), Some("SafeSearch"));
     let m = hickory_proto::op::Message::from_vec(&a.answer).unwrap();
     assert!(matches!(&m.answers[0].data, hickory_proto::rr::RData::CNAME(c) if c.0.to_ascii() == "forcesafesearch.google.com."));

@@ -408,6 +408,10 @@ pub struct DnsSettings {
     /// Drop answers that point public names at private addresses.
     #[serde(default)]
     pub rebinding_protection: bool,
+    /// Network apps (VPN clients) allowed to keep their own DNS and connections
+    /// despite bypass protection and the unencrypted-traffic block.
+    #[serde(default)]
+    pub trusted_apps: Vec<crate::model::ProcessKey>,
     /// Primary resolver.
     pub primary: Resolver,
     /// Used when the primary fails.
@@ -439,6 +443,9 @@ pub struct Settings {
     pub dns: DnsSettings,
     /// Approve new allow rules from subscriptions before they apply.
     pub approve_subscription_allows: bool,
+    /// Block plain-text protocols (HTTP, FTP, Telnet, POP3, IMAP) to the internet.
+    #[serde(default)]
+    pub block_unencrypted: bool,
 }
 
 impl DnsSettings {
@@ -479,11 +486,13 @@ impl Default for Settings {
                 youtube: YoutubeMode::Off,
                 block_bypass: false,
                 rebinding_protection: false,
+                trusted_apps: Vec::new(),
                 primary,
                 fallback: None,
                 use_system_when_unavailable: true,
             },
             approve_subscription_allows: true,
+            block_unencrypted: false,
         }
     }
 }

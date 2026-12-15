@@ -1,0 +1,438 @@
+//! Security Checkup: one place that shows how protected this Mac's network
+//! and data are, with a fix for each item Hush can fix.
+
+use dioxus::prelude::*;
+use hush_core::{CodeId, FilterMode, ProcessKey, Settings};
+use hush_ipc::{ExtensionState, Request, Response};
+
+use super::use_store;
+
+/// Result of one check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    /// Protected.
+    Good,
+    /// Works, but could be stronger.
+    Warn,
+    /// Not protected.
+    Bad,
+}
+
+/// Facts read from macOS (not from Hush).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SystemFacts {
+    /// FileVault disk encryption on.
+    pub filevault: Option<bool>,
+    /// macOS application firewall (incoming connections) on.
+    pub macos_firewall: Option<bool>,
+    /// The default route goes through a tunnel interface (a VPN is carrying traffic).
+    pub tunnel: Option<String>,
+    /// Cloudflare WARP is installed.
+    pub warp_installed: bool,
+}
+
+fn run(cmd: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(cmd).args(args).output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
+}
+
+/// Parses `fdesetup status`.
+pub fn parse_filevault(text: &str) -> Option<bool> {
+    if text.contains("FileVault is On") {
+        Some(true)
+    } else if text.contains("FileVault is Off") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Parses `socketfilterfw --getglobalstate`.
+pub fn parse_firewall(text: &str) -> Option<bool> {
+    if text.contains("enabled") {
+        Some(true)
+    } else if text.contains("disabled") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// The tunnel interface carrying the default route, if any.
+pub fn parse_tunnel(route: &str) -> Option<String> {
+    let iface = route.lines().find_map(|l| l.trim().strip_prefix("interface:"))?.trim().to_owned();
+    ["utun", "ipsec", "ppp", "tun"].iter().any(|p| iface.starts_with(p)).then_some(iface)
+}
+
+/// Reads the system facts (blocking; run off the UI thread).
+pub fn read_facts() -> SystemFacts {
+    SystemFacts {
+        filevault: run("/usr/bin/fdesetup", &["status"]).as_deref().and_then(parse_filevault),
+        macos_firewall: run("/usr/libexec/ApplicationFirewall/socketfilterfw", &["--getglobalstate"]).as_deref().and_then(parse_firewall),
+        tunnel: run("/sbin/route", &["-n", "get", "default"]).as_deref().and_then(parse_tunnel),
+        warp_installed: std::path::Path::new("/Applications/Cloudflare WARP.app").exists(),
+    }
+}
+
+/// Cloudflare WARP's background service and app, as they identify on this Mac.
+pub fn warp_keys() -> Vec<ProcessKey> {
+    ["CloudflareWARP", "com.cloudflare.1dot1dot1dot1.macos"]
+        .iter()
+        .map(|id| ProcessKey::Code(CodeId { team: Some("68WVV388M8".into()), signing_id: (*id).into() }))
+        .collect()
+}
+
+/// One row of the checkup.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Check {
+    /// Level.
+    pub level: Level,
+    /// Title.
+    pub title: &'static str,
+    /// What it means.
+    pub detail: String,
+    /// What the fix button does, if Hush can fix it.
+    pub fix: Option<Fix>,
+}
+
+/// Fixes the checkup can apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fix {
+    /// Turn on encrypted DNS.
+    EncryptDns,
+    /// Turn on DNS filtering.
+    DnsFiltering,
+    /// Turn on bypass protection.
+    BypassProtection,
+    /// Turn on the unencrypted-traffic block.
+    BlockUnencrypted,
+    /// Turn on rebinding protection.
+    Rebinding,
+    /// Trust Cloudflare WARP.
+    TrustWarp,
+    /// Open FileVault settings.
+    OpenFileVault,
+    /// Open firewall settings.
+    OpenFirewall,
+    /// Open the WARP app.
+    OpenWarp,
+    /// Go to Setup.
+    Setup,
+}
+
+/// Builds the checkup from Hush's state and the system facts.
+pub fn checks(
+    st: &Settings,
+    connected: bool,
+    extension: Option<ExtensionState>,
+    proxy_on: Option<bool>,
+    malware_lists_on: bool,
+    facts: &SystemFacts,
+) -> Vec<Check> {
+    let mut out = Vec::new();
+    let mut push = |level, title, detail: String, fix| out.push(Check { level, title, detail, fix });
+    let filtering = connected && extension == Some(ExtensionState::Connected);
+    push(
+        if filtering { Level::Good } else { Level::Bad },
+        "Firewall",
+        if filtering {
+            "Every connection on this Mac is checked against your rules.".into()
+        } else {
+            "Hush is not filtering: the service or the network extension is not running.".into()
+        },
+        (!filtering).then_some(Fix::Setup),
+    );
+    let (lvl, text) = match st.mode {
+        FilterMode::Alert => (Level::Good, "New connections wait for your answer."),
+        FilterMode::SilentDeny => (Level::Good, "New connections are blocked and listed for review."),
+        FilterMode::SilentAllow => (Level::Warn, "New connections are allowed without asking. Alert or Silent: deny is stricter."),
+    };
+    push(lvl, "New connections", text.into(), None);
+    let dns_active = st.dns.enabled && proxy_on == Some(true);
+    push(
+        if dns_active { Level::Good } else { Level::Bad },
+        "Encrypted DNS",
+        if dns_active {
+            format!("Every lookup goes to {} encrypted; your network cannot read or change it.", st.dns.primary.name)
+        } else {
+            "Lookups go to your network's resolver in plain text: the network can see every site name and alter answers.".into()
+        },
+        (!dns_active).then_some(Fix::EncryptDns),
+    );
+    push(
+        if st.dns.filtering && malware_lists_on {
+            Level::Good
+        } else if st.dns.filtering {
+            Level::Warn
+        } else {
+            Level::Bad
+        },
+        "Malicious and unwanted sites",
+        match (st.dns.filtering, malware_lists_on) {
+            (true, true) => "Known malware, phishing and your blocked categories are stopped before any connection is made.".into(),
+            (true, false) => "DNS filtering is on, but no malware or phishing list is enabled (DNS Protection → Filtering).".into(),
+            _ => "Lookups are not filtered: blocked categories only apply once a connection starts.".into(),
+        },
+        (!st.dns.filtering).then_some(Fix::DnsFiltering),
+    );
+    push(
+        if st.dns.block_bypass { Level::Good } else { Level::Warn },
+        "Bypass protection",
+        if st.dns.block_bypass {
+            "Apps cannot route around Hush with their own DNS (DoH/DoT/DoQ, iCloud Private Relay, Firefox DoH).".into()
+        } else {
+            "Browsers and apps can use their own DNS and skip your filters.".into()
+        },
+        (!st.dns.block_bypass).then_some(Fix::BypassProtection),
+    );
+    push(
+        if st.block_unencrypted { Level::Good } else { Level::Warn },
+        "Unencrypted traffic",
+        if st.block_unencrypted {
+            "Plain HTTP, FTP, Telnet, POP3 and IMAP to the internet are blocked; what leaves this Mac is encrypted.".into()
+        } else {
+            "Apps may still use plain-text protocols (HTTP, FTP, POP3, IMAP) that anyone on the network can read.".into()
+        },
+        (!st.block_unencrypted).then_some(Fix::BlockUnencrypted),
+    );
+    push(
+        if st.dns.rebinding_protection { Level::Good } else { Level::Warn },
+        "Rebinding protection",
+        if st.dns.rebinding_protection {
+            "Websites cannot use DNS to reach devices on your local network.".into()
+        } else {
+            "A malicious website could use DNS tricks to reach your router or other local devices.".into()
+        },
+        (!st.dns.rebinding_protection).then_some(Fix::Rebinding),
+    );
+    match (&facts.tunnel, facts.warp_installed) {
+        (Some(iface), _) => push(Level::Good, "Traffic tunnel (VPN)", format!("Traffic leaves through a VPN tunnel ({iface}): your Wi-Fi and internet provider see only encrypted tunnel traffic."), None),
+        (None, true) => push(Level::Warn, "Traffic tunnel (VPN)", "Cloudflare WARP is installed but not connected: your Wi-Fi and provider can see which servers you connect to (not the contents of encrypted traffic).".into(), Some(Fix::OpenWarp)),
+        (None, false) => push(Level::Warn, "Traffic tunnel (VPN)", "No VPN: your Wi-Fi and provider can see which servers you connect to. Hush encrypts DNS and blocks plain-text traffic, but hiding destinations needs a VPN service.".into(), None),
+    }
+    if facts.warp_installed && (st.dns.block_bypass || st.block_unencrypted) {
+        let trusted = warp_keys().iter().all(|k| st.dns.trusted_apps.contains(k));
+        push(
+            if trusted { Level::Good } else { Level::Bad },
+            "Cloudflare WARP compatibility",
+            if trusted {
+                "WARP is a trusted network app: it keeps its own DNS and connections.".into()
+            } else {
+                "Bypass protection or the unencrypted block will stop WARP from working until you trust it.".into()
+            },
+            (!trusted).then_some(Fix::TrustWarp),
+        );
+    }
+    match facts.filevault {
+        Some(true) => push(
+            Level::Good,
+            "Disk encryption (FileVault)",
+            "Everything on this Mac's disk, including Hush's logs, is encrypted.".into(),
+            None,
+        ),
+        Some(false) => push(
+            Level::Bad,
+            "Disk encryption (FileVault)",
+            "Your disk is not encrypted: anyone with the Mac can read your files and Hush's history.".into(),
+            Some(Fix::OpenFileVault),
+        ),
+        None => push(Level::Warn, "Disk encryption (FileVault)", "Could not read FileVault status.".into(), Some(Fix::OpenFileVault)),
+    }
+    match facts.macos_firewall {
+        Some(true) => push(Level::Good, "Incoming connections", "The macOS firewall blocks unwanted incoming connections.".into(), None),
+        _ => push(Level::Warn, "Incoming connections", "The macOS firewall is off. Hush can also block incoming connections with rules, but turning on the macOS firewall adds a second layer.".into(), Some(Fix::OpenFirewall)),
+    }
+    out
+}
+
+#[component]
+pub fn Security() -> Element {
+    let s = use_store();
+    let mut facts = use_signal(SystemFacts::default);
+    let mut proxy_on = use_signal(|| None::<bool>);
+    let mut note = use_signal(|| None::<String>);
+    use_future(move || async move {
+        loop {
+            if let Ok(f) = tokio::task::spawn_blocking(read_facts).await {
+                facts.set(f);
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let (tx, rx) = std::sync::mpsc::channel();
+                crate::setup::dns_proxy_enabled(tx);
+                tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                if let Ok(crate::setup::SetupEvent::DnsProxy(on)) = rx.try_recv() {
+                    proxy_on.set(Some(on));
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        }
+    });
+    let version = s.data().rules_version;
+    let data = {
+        let s = s.clone();
+        use_resource(move || {
+            let s = s.clone();
+            async move {
+                let _ = version;
+                let st = match s.call(Request::GetSettings).await {
+                    Response::Settings(st) => Some(*st),
+                    _ => None,
+                };
+                let lists = match s.call(Request::ListBlocklists).await {
+                    Response::Blocklists(l) => l,
+                    _ => Vec::new(),
+                };
+                (st, lists)
+            }
+        })
+    };
+    let apply = {
+        let s = s.clone();
+        move |fix: Fix| {
+            let s = s.clone();
+            match fix {
+                Fix::OpenFileVault => {
+                    let _ = std::process::Command::new("open")
+                        .arg("x-apple.systempreferences:com.apple.preference.security?FileVault")
+                        .status();
+                }
+                Fix::OpenFirewall => {
+                    let _ = std::process::Command::new("open")
+                        .arg("x-apple.systempreferences:com.apple.Network-Settings.extension?Firewall")
+                        .status();
+                }
+                Fix::OpenWarp => {
+                    let _ = std::process::Command::new("open").args(["-a", "Cloudflare WARP"]).status();
+                }
+                Fix::Setup => note.set(Some("Open Setup in the sidebar to install or restart Hush's components.".into())),
+                _ => {
+                    spawn(async move {
+                        let Response::Settings(mut st) = s.call(Request::GetSettings).await else { return };
+                        match fix {
+                            Fix::EncryptDns => st.dns.enabled = true,
+                            Fix::DnsFiltering => st.dns.filtering = true,
+                            Fix::BypassProtection => st.dns.block_bypass = true,
+                            Fix::BlockUnencrypted => st.block_unencrypted = true,
+                            Fix::Rebinding => st.dns.rebinding_protection = true,
+                            Fix::TrustWarp => {
+                                for k in warp_keys() {
+                                    if !st.dns.trusted_apps.contains(&k) {
+                                        st.dns.trusted_apps.push(k);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                        let dns = st.dns.clone();
+                        if let Response::Error(e) = s.call(Request::SetSettings(st)).await {
+                            note.set(Some(e));
+                            return;
+                        }
+                        #[cfg(target_os = "macos")]
+                        if dns.needs_proxy() {
+                            let (tx, _rx) = std::sync::mpsc::channel();
+                            crate::setup::set_dns_proxy_enabled(true, tx);
+                        }
+                        let _ = dns;
+                    });
+                }
+            }
+        }
+    };
+    let Some((Some(st), lists)) = data.read().clone() else {
+        return rsx! { h1 { "Security Checkup" } p { class: "muted", "Connecting…" } };
+    };
+    let (connected, ext) = {
+        let d = s.data();
+        (d.connected, d.status.as_ref().map(|x| x.extension))
+    };
+    let malware_on = lists.iter().any(|l| l.enabled && matches!(l.category.as_str(), "Malware" | "Phishing"));
+    let list = checks(&st, connected, ext, proxy_on(), malware_on, &facts());
+    let good = list.iter().filter(|c| c.level == Level::Good).count();
+    let fixable: Vec<Fix> = list
+        .iter()
+        .filter(|c| c.level != Level::Good)
+        .filter_map(|c| c.fix)
+        .filter(|f| !matches!(f, Fix::OpenFileVault | Fix::OpenFirewall | Fix::OpenWarp | Fix::Setup))
+        .collect();
+    rsx! {
+        div { class: "row",
+            h1 { class: "grow", "Security Checkup" }
+            if !fixable.is_empty() {
+                button { class: "btn primary", onclick: { let mut apply = apply.clone(); move |_| for f in fixable.clone() { apply(f) } }, "Turn on all protections" }
+            }
+        }
+        div { class: "card row",
+            div { class: "big", {format!("{good}/{}", list.len())} }
+            div { class: "grow muted small", "checks passed. Hush protects what it can see on this Mac; hiding which servers you use from your Wi-Fi or provider needs a VPN (for example Cloudflare WARP)." }
+        }
+        if let Some(n) = note() { div { class: "banner", onclick: move |_| note.set(None), "{n}" } }
+        for c in list {
+            div { class: "card row", key: "{c.title}",
+                span { class: match c.level { Level::Good => "status-ok", Level::Warn => "status-warn", Level::Bad => "status-bad" }, match c.level { Level::Good => "●", Level::Warn => "●", Level::Bad => "●" } }
+                div { class: "grow", b { "{c.title}" } div { class: "muted small", "{c.detail}" } }
+                if let Some(f) = c.fix {
+                    button { class: "btn", onclick: { let mut apply = apply.clone(); move |_| apply(f) }, match f {
+                        Fix::OpenFileVault | Fix::OpenFirewall => "Open Settings",
+                        Fix::OpenWarp => "Open WARP",
+                        Fix::TrustWarp => "Trust WARP",
+                        Fix::Setup => "How to fix",
+                        _ => "Turn on",
+                    } }
+                }
+            }
+        }
+        h2 { "Trusted network apps" }
+        div { class: "card small",
+            div { class: "muted", "VPN clients and similar tools that need their own DNS and connections. They are exempt from bypass protection and the unencrypted block; your other rules still apply." }
+            if st.dns.trusted_apps.is_empty() { div { class: "muted", "None." } }
+            for k in st.dns.trusted_apps.clone() {
+                div { class: "row",
+                    span { class: "grow", {match &k { ProcessKey::Code(c) => format!("{} ({})", c.signing_id, c.team.as_deref().unwrap_or("Apple")), ProcessKey::Path(p) => p.to_string() }} }
+                    button { class: "btn tiny", onclick: { let s = s.clone(); let k = k.clone(); move |_| { let s = s.clone(); let k = k.clone(); spawn(async move {
+                        let Response::Settings(mut st) = s.call(Request::GetSettings).await else { return };
+                        st.dns.trusted_apps.retain(|x| *x != k);
+                        let _ = s.call(Request::SetSettings(st)).await;
+                    }); } }, "Remove" }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_system_tools() {
+        assert_eq!(parse_filevault("FileVault is On.\n"), Some(true));
+        assert_eq!(parse_filevault("FileVault is Off.\n"), Some(false));
+        assert_eq!(parse_firewall("Firewall is enabled. (State = 1)"), Some(true));
+        assert_eq!(parse_firewall("Firewall is disabled. (State = 0)"), Some(false));
+        assert_eq!(parse_tunnel("   route to: default\n  interface: utun4\n").as_deref(), Some("utun4"));
+        assert_eq!(parse_tunnel("  interface: en0\n"), None);
+    }
+
+    #[test]
+    fn checkup_reflects_settings() {
+        let mut st = Settings::default();
+        let facts = SystemFacts { filevault: Some(true), macos_firewall: Some(false), tunnel: None, warp_installed: true };
+        let before = checks(&st, true, Some(ExtensionState::Connected), Some(false), false, &facts);
+        assert!(before.iter().any(|c| c.title == "Encrypted DNS" && c.level == Level::Bad));
+        assert!(!before.iter().any(|c| c.title == "Cloudflare WARP compatibility"), "only relevant once WARP could be blocked");
+        st.dns.enabled = true;
+        st.dns.filtering = true;
+        st.dns.block_bypass = true;
+        st.block_unencrypted = true;
+        st.dns.rebinding_protection = true;
+        let mid = checks(&st, true, Some(ExtensionState::Connected), Some(true), true, &facts);
+        let warp = mid.iter().find(|c| c.title == "Cloudflare WARP compatibility").unwrap();
+        assert_eq!((warp.level, warp.fix), (Level::Bad, Some(Fix::TrustWarp)));
+        st.dns.trusted_apps = warp_keys();
+        let after = checks(&st, true, Some(ExtensionState::Connected), Some(true), true, &facts);
+        let bad: Vec<_> = after.iter().filter(|c| c.level == Level::Bad).map(|c| c.title).collect();
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+}

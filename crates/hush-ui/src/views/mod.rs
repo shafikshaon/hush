@@ -14,6 +14,7 @@ mod live;
 pub mod monitor;
 mod profiles;
 pub(crate) mod rules;
+mod security;
 mod settings;
 #[cfg(target_os = "macos")]
 mod setup_page;
@@ -69,6 +70,7 @@ pub fn use_store() -> Store {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
+    Security,
     Monitor,
     Alerts,
     Rules,
@@ -158,7 +160,7 @@ fn App() -> Element {
         crate::setup::activate_extension(tx.clone());
         crate::setup::refresh_configurations(tx);
     });
-    let mut page = use_signal(|| Page::Monitor);
+    let mut page = use_signal(|| Page::Security);
     let (connected, error, pending, ext) = {
         let d = s.data();
         (d.connected, d.error.clone(), d.alerts.values().filter(|a| a.pending).count(), d.status.as_ref().map(|st| st.extension))
@@ -184,6 +186,7 @@ fn App() -> Element {
         div { class: "shell",
             nav { class: "sidebar",
                 div { class: "brand", "Hush" }
+                {nav(Page::Security, "Security Checkup", 0)}
                 {nav(Page::Monitor, "Network Monitor", 0)}
                 {nav(Page::Alerts, "Alerts & Review", pending)}
                 {nav(Page::Rules, "Rules", 0)}
@@ -201,6 +204,7 @@ fn App() -> Element {
                     div { class: "banner", "The Hush service is not reachable ({e}). See Setup." }
                 }
                 match page() {
+                    Page::Security => rsx! { security::Security {} },
                     Page::Monitor => rsx! { monitor::Monitor {} },
                     Page::Alerts => rsx! { alerts::Alerts {} },
                     Page::Rules => rsx! { rules::Rules {} },

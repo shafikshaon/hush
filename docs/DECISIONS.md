@@ -21,3 +21,7 @@
 | 017 | Accepted | Archive with development entitlement values; the Developer ID export converts them | Verified on the exported bundle; avoids a second signing setup |
 | 018 | Accepted | Adblock list format; AdGuard (ads) and AdGuard Family (adult content) resolver presets; StevenBlack adult-content list | Owner request, 2026-12-10 |
 | 019 | Accepted | App settings: Dock icon on/off, open at login; app icon drawn in code (`macos/Icon`) | Owner request, 2026-12-09 |
+| 020 | Accepted (owner, 2026-12-15) | DNS protection layer: filtering by rules and categories, SafeSearch, YouTube, bypass and rebinding protection, analytics | Owner: "complete DNS solution… Cloudflare Zero Trust level" |
+| 021 | Accepted | Network Extension configurations are rewritten on every launch | macOS pins them to the signing certificate; the development → Developer ID switch stranded them |
+| 022 | Accepted (owner, 2026-12-15) | Review by site visit: time-burst grouping per app (8 s gap) | The browser does not reveal which tab made a connection; documented as a heuristic |
+| 023 | Accepted (owner, 2026-12-15) | Block unencrypted connections; Security Checkup; trusted network apps; work alongside a VPN (WARP) rather than build one | Owner: "all in one secure network… encrypted". A tunnel needs a server; WARP already provides it |

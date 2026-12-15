@@ -180,6 +180,24 @@ Team ID + signing identifier survives moves, renames and updates. Apple platform
 - **Routing:** split-DNS domains from `systemDNSSettings` (VPNs, company networks), `.local`, `home.arpa`, single-label and private reverse names go plainly to the network resolver. Everything else goes encrypted: primary, then fallback, then the network resolver if allowed (captive portals).
 - **Verified live [F]:** Quad9 and AdGuard over DoH, DoT and DoQ; AdGuard Family over DoQ; AdGuard blocks `doubleclick.net` (0.0.0.0); fallback to Cloudflare when the primary is unreachable.
 
+### DNS protection
+
+The DNS proxy is on whenever any DNS feature is (`DnsSettings::needs_proxy`); encryption is one feature among several. For each lookup, in order:
+
+1. If DNS filtering is on, rules and blocklists are checked for the asking app (`DataPlane::dns_block`). Only host and domain rules that apply to every port and protocol count, so "deny app → example.com port 443" does not stop lookups. A block answers 0.0.0.0 / :: with TTL 60 (no data for other record types).
+2. Special names (`hush-dns/src/policy.rs`, sources in its header):
+   - Bypass protection: NXDOMAIN for Firefox's canary domain and iCloud Private Relay; block for known DoH services.
+   - SafeSearch: CNAME rewrite to `forcesafesearch.google.com` or `strict.bing.com`.
+   - YouTube Restricted Mode: rewrite to `restrict` or `restrictmoderate.youtube.com`.
+3. Resolution: local and split names go to the network resolver; others go encrypted, or pass through unchanged when encryption is off.
+4. Rebinding protection: public names answering with private addresses are blocked.
+
+Trusted network apps (VPN clients) skip step 2's bypass checks. While bypass protection is on, built-in firewall rules deny port 853 everywhere and HTTPS to public resolvers' addresses. For trusted apps, mirrored allow rules with the same server and port win by process specificity.
+
+"Block unencrypted connections" adds built-in deny rules for ports 80, 21, 23, 110 and 143. Allow rules keep the local network on those ports (Local network ranks above Any) and `captive.apple.com` on port 80 (host ranks above both).
+
+**Honest limits.** Hush cannot hide which servers you reach from your network or provider; that needs a VPN tunnel. The Security Checkup says so and detects one. Hush's own data relies on root-only files plus FileVault, which the checkup verifies.
+
 ## 10. Fail-open (decision 7)
 
 Default **fail-open**: the extension allows when it has no rules yet, or the daemon has been gone for 30 s. Configurable.

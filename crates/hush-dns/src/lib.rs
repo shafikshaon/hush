@@ -430,7 +430,14 @@ impl DnsEngine {
 
     /// Answers a query with every policy applied. `rule_block` is set when a
     /// rule or blocklist denies the name for the asking app.
-    pub async fn answer(&self, query: &[u8], original: Option<SocketAddr>, rule_block: Option<String>) -> Result<Answered, DnsError> {
+    /// `trusted` apps (VPN clients) are exempt from bypass protection.
+    pub async fn answer(
+        &self,
+        query: &[u8],
+        original: Option<SocketAddr>,
+        rule_block: Option<String>,
+        trusted: bool,
+    ) -> Result<Answered, DnsError> {
         let local = |answer: Option<Vec<u8>>, reason: String| {
             answer
                 .map(|a| Answered { answer: a, via: "Hush".into(), millis: 0, blocked: Some(reason) })
@@ -440,7 +447,14 @@ impl DnsEngine {
             return local(policy::blocked_answer(query), reason);
         }
         let name = qname(query).unwrap_or_default();
-        match policy::special(&name, &self.settings) {
+        let exempt;
+        let settings = if trusted && self.settings.block_bypass {
+            exempt = DnsSettings { block_bypass: false, ..self.settings.clone() };
+            &exempt
+        } else {
+            &self.settings
+        };
+        match policy::special(&name, settings) {
             policy::Verdict::Pass => {}
             policy::Verdict::Block(reason) => return local(policy::blocked_answer(query), reason),
             policy::Verdict::NxDomain(reason) => return local(policy::nxdomain(query), reason),

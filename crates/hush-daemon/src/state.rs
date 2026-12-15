@@ -152,11 +152,10 @@ fn alert_key(e: &ConnectionEvent, app: &ProcessIdentity) -> String {
 }
 
 /// Rule IDs at or above this are built in (not stored, not editable).
-pub const BUILTIN_RULE_IDS: u64 = u64::MAX - 100;
+pub const BUILTIN_RULE_IDS: u64 = u64::MAX - 1000;
 
 /// While bypass protection is on: no app may reach DNS over TLS or QUIC
-/// (port 853) or public resolvers over HTTPS. A more specific allow rule for
-/// one app still wins (for example a VPN client that needs its own resolver).
+/// (port 853) or public resolvers over HTTPS.
 pub fn bypass_rules(dns: &hush_core::DnsSettings) -> Vec<Rule> {
     if !dns.block_bypass {
         return Vec::new();
@@ -167,6 +166,53 @@ pub fn bypass_rules(dns: &hush_core::DnsSettings) -> Vec<Rule> {
     let mut doh = Rule::new(u64::MAX - 1, Action::Deny, RemoteMatcher::Addresses(resolvers));
     doh.ports = PortRange::single(443);
     vec![dot, doh]
+}
+
+/// Plain-text protocols blocked by "Block unencrypted connections".
+pub const PLAINTEXT_PORTS: [(u16, &str); 5] = [(80, "HTTP"), (21, "FTP"), (23, "Telnet"), (110, "POP3"), (143, "IMAP")];
+
+/// While the unencrypted-traffic block is on: plain-text protocols are denied
+/// to the internet. Local devices (printers, routers) and Apple's captive
+/// portal check stay reachable.
+pub fn plaintext_rules(settings: &Settings) -> Vec<Rule> {
+    if !settings.block_unencrypted {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (i, (port, _)) in PLAINTEXT_PORTS.iter().enumerate() {
+        let base = u64::MAX - 10 - 2 * i as u64;
+        let mut deny = Rule::new(base, Action::Deny, RemoteMatcher::Any);
+        deny.ports = PortRange::single(*port);
+        let mut local = Rule::new(base - 1, Action::Allow, RemoteMatcher::LocalNetwork);
+        local.ports = PortRange::single(*port);
+        out.push(deny);
+        out.push(local);
+    }
+    let mut captive = Rule::new(u64::MAX - 30, Action::Allow, RemoteMatcher::Hosts(vec!["captive.apple.com".into()]));
+    captive.ports = PortRange::single(80);
+    out.push(captive);
+    out
+}
+
+/// Built-in rules, plus allow rules that mirror every built-in deny for each
+/// trusted app: same server and port, but a specific program, so they win by
+/// precedence (step 5) without opening anything else.
+pub fn builtin_rules(settings: &Settings) -> Vec<Rule> {
+    let mut rules = bypass_rules(&settings.dns);
+    rules.extend(plaintext_rules(settings));
+    let denies: Vec<Rule> = rules.iter().filter(|r| r.action == Action::Deny).cloned().collect();
+    let mut next = u64::MAX - 40;
+    for app in &settings.dns.trusted_apps {
+        for d in &denies {
+            let mut allow = d.clone();
+            allow.id = hush_core::RuleId(next);
+            next -= 1;
+            allow.action = Action::Allow;
+            allow.process = ProcessMatcher::Key(app.clone());
+            rules.push(allow);
+        }
+    }
+    rules
 }
 
 /// Whether a request changes state (and so needs admin rights).
@@ -290,7 +336,7 @@ impl Daemon {
     /// The rule set the extension enforces. Blocklists carry no entries.
     fn rule_set(&self) -> RuleSet {
         let mut rules: Vec<Rule> = self.rules.iter().map(|r| r.rule.clone()).collect();
-        rules.extend(bypass_rules(&self.settings.dns));
+        rules.extend(builtin_rules(&self.settings));
         RuleSet {
             rules,
             rule_groups: self.rule_groups.iter().map(|g| RuleGroup { id: g.id, enabled: g.enabled }).collect(),
