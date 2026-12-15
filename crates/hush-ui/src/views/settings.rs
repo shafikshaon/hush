@@ -137,13 +137,18 @@ pub fn Settings() -> Element {
         div { class: "card form small",
             {
                 let n = st.notifications.clone();
-                let rows: [NotifyRow; 6] = [
+                let rows: [NotifyRow; 11] = [
                     ("An app goes online for the first time (with its signature check)", n.first_connection, |x, v| x.first_connection = v),
                     ("Unusual uploads and data limits", n.uploads, |x, v| x.uploads = v),
                     ("A site is blocked (adult, malware, phishing, your rules; not ads)", n.blocked_sites, |x, v| x.blocked_sites = v),
                     ("Protection is switched off (firewall, DNS, service)", n.tamper, |x, v| x.tamper = v),
                     ("Untrusted Wi-Fi and the kill switch", n.networks, |x, v| x.networks = v),
                     ("Weekly privacy report", n.weekly_report, |x, v| x.weekly_report = v),
+                    ("Threats: fake sites, new startup items, port scans", n.threats, |x, v| x.threats = v),
+                    ("A new device joins your network", n.devices, |x, v| x.devices = v),
+                    ("Time budgets running out; schedules starting", n.time, |x, v| x.time = v),
+                    ("What connected while you were away", n.away_summary, |x, v| x.away_summary = v),
+                    ("Camera or microphone used while the screen is locked", n.sensors, |x, v| x.sensors = v),
                 ];
                 rsx! {
                     for (label, on, apply) in rows {

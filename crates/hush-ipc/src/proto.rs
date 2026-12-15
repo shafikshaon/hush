@@ -146,6 +146,25 @@ pub enum Request {
     AppReport(UnixTime),
     /// Pages open in a browser tab and the servers they loaded (from the browser helper).
     BrowserVisits(Vec<BrowserVisit>),
+    /// Programs set to run at startup, as last scanned.
+    StartupItems,
+    /// Programs accepting connections from the network.
+    ListeningPorts,
+    /// Devices seen on the current network.
+    Devices,
+    /// Camera, microphone and screen recording use since a time.
+    SensorLog(UnixTime),
+    /// Advertising and tracking names an app (by name) looked up since a time.
+    AppTrackers {
+        /// App name, as in the DNS log.
+        app: String,
+        /// Since.
+        since: UnixTime,
+    },
+    /// Time used today against each budget.
+    BudgetUsage,
+    /// What connected during the last time the screen was locked.
+    AwaySummary,
 }
 
 /// Daemon answers.
@@ -203,6 +222,20 @@ pub enum Response {
     Backups(Vec<BackupInfo>),
     /// See [`Request::AppReport`].
     AppReport(Vec<AppReportRow>),
+    /// See [`Request::StartupItems`].
+    StartupItems(Vec<StartupItem>),
+    /// See [`Request::ListeningPorts`].
+    ListeningPorts(Vec<ListeningPort>),
+    /// See [`Request::Devices`].
+    Devices(Vec<Device>),
+    /// See [`Request::SensorLog`].
+    SensorLog(Vec<SensorUse>),
+    /// See [`Request::AppTrackers`] (names).
+    Names(Vec<String>),
+    /// See [`Request::BudgetUsage`]: (budget name, minutes used today, minutes allowed).
+    BudgetUsage(Vec<(String, u32, u32)>),
+    /// See [`Request::AwaySummary`].
+    AwaySummary(Option<AwaySummary>),
 }
 
 /// A named application group as stored.
@@ -287,6 +320,91 @@ pub struct GuardState {
     pub untrusted_network: bool,
     /// VPN tunnel interface carrying traffic, if any.
     pub vpn: Option<String>,
+    /// Lockdown is on.
+    #[serde(default)]
+    pub lockdown: bool,
+    /// Names of schedules blocking now.
+    #[serde(default)]
+    pub schedules: Vec<String>,
+}
+
+/// A program set to run at startup.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartupItem {
+    /// What kind ("Launch daemon", "Launch agent for all users", "Launch agent for shafik", "System extension").
+    pub kind: String,
+    /// The file that registers it (or the extension's identifier).
+    pub path: String,
+    /// The program it runs.
+    pub program: String,
+    /// Developer team, when known.
+    pub team: Option<String>,
+    /// Last change of the registering file.
+    pub modified: UnixTime,
+}
+
+/// A program accepting connections.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListeningPort {
+    /// Process name.
+    pub command: String,
+    /// Process ID.
+    pub pid: u32,
+    /// Owner.
+    pub user: String,
+    /// "TCP" or "UDP".
+    pub protocol: String,
+    /// Local address ("*", "127.0.0.1", "192.168.1.5").
+    pub address: String,
+    /// Port.
+    pub port: u16,
+    /// Reachable from other devices (not only this Mac).
+    pub exposed: bool,
+}
+
+/// A device seen on a local network.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    /// Network it was seen on (Wi-Fi name or router address).
+    pub network: String,
+    /// Hardware address.
+    pub mac: String,
+    /// Last address.
+    pub ip: String,
+    /// Name from the network, if any.
+    pub name: Option<String>,
+    /// Maker, from the hardware address.
+    pub vendor: Option<String>,
+    /// First seen.
+    pub first_seen: UnixTime,
+    /// Last seen.
+    pub last_seen: UnixTime,
+}
+
+/// One use of the camera, microphone or screen recording.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SensorUse {
+    /// "Camera", "Microphone" or "Screen recording".
+    pub sensor: String,
+    /// The app's bundle identifier.
+    pub app: String,
+    /// Start.
+    pub start: UnixTime,
+    /// End (None while in use).
+    pub end: Option<UnixTime>,
+    /// Bytes the app sent while using it.
+    pub bytes_out: u64,
+}
+
+/// What connected while the screen was locked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaySummary {
+    /// Locked at.
+    pub from: UnixTime,
+    /// Unlocked at.
+    pub to: UnixTime,
+    /// Apps: name, connections, bytes sent, bytes received (most data first).
+    pub apps: Vec<(String, u64, u64, u64)>,
 }
 
 /// One automatic backup.
@@ -390,6 +508,52 @@ pub enum Notice {
     },
     /// The daily automatic backup could not be written.
     BackupFailed(String),
+    /// A name made to pass for a well-known site was looked up.
+    Lookalike {
+        /// The name.
+        name: String,
+        /// The site it imitates.
+        imitates: String,
+        /// App that asked, if known.
+        app: Option<String>,
+        /// It was blocked.
+        blocked: bool,
+    },
+    /// Something new was set to run at startup.
+    StartupItem(StartupItem),
+    /// An address made many connection attempts to this Mac.
+    Scan {
+        /// The address.
+        address: String,
+        /// Its country, if known.
+        country: Option<String>,
+        /// Attempts within a minute.
+        attempts: u32,
+        /// It is now blocked for a day.
+        blocked: bool,
+    },
+    /// The camera, microphone or screen was used while the screen was locked.
+    SensorWhileLocked {
+        /// "Camera", "Microphone" or "Screen recording".
+        sensor: String,
+        /// The app's bundle identifier.
+        app: String,
+    },
+    /// A new device joined a network.
+    NewDevice(Device),
+    /// A time budget is nearly or fully used.
+    Budget {
+        /// Budget name.
+        name: String,
+        /// Minutes used today.
+        used: u32,
+        /// Minutes allowed.
+        limit: u32,
+    },
+    /// A schedule started blocking.
+    ScheduleStarted(String),
+    /// Summary of what connected while the screen was locked.
+    WhileAway(AwaySummary),
 }
 
 /// How a connection was decided.

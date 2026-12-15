@@ -29,8 +29,22 @@ pub mod ids {
     pub const KILL_LAST: u64 = u64::MAX - 199;
     /// Quiet macOS services.
     pub const QUIET: u64 = u64::MAX - 200;
-    /// First trusted-app mirror rule (counting down to the end of the built-in range).
+    /// First trusted-app mirror rule (counting down to `TRUSTED_LAST`).
     pub const TRUSTED_FIRST: u64 = u64::MAX - 300;
+    /// Last trusted-app mirror rule.
+    pub const TRUSTED_LAST: u64 = u64::MAX - 399;
+    /// Lockdown: deny everything (exemptions count down to `LOCK_LAST`).
+    pub const LOCK_DENY: u64 = u64::MAX - 400;
+    /// Last lockdown rule.
+    pub const LOCK_LAST: u64 = u64::MAX - 499;
+    /// First schedule rule (counting down to `SCHEDULE_LAST`).
+    pub const SCHEDULE_FIRST: u64 = u64::MAX - 500;
+    /// Last schedule rule.
+    pub const SCHEDULE_LAST: u64 = u64::MAX - 699;
+    /// First time-budget rule (counting down to `BUDGET_LAST`).
+    pub const BUDGET_FIRST: u64 = u64::MAX - 700;
+    /// Last time-budget rule.
+    pub const BUDGET_LAST: u64 = u64::MAX - 799;
 }
 
 /// What a built-in rule is, for "why was this blocked?".
@@ -41,7 +55,11 @@ pub fn builtin_name(id: u64) -> Option<&'static str> {
         ids::KILL_DENY => "VPN kill switch (no VPN tunnel is up)",
         x if (ids::KILL_LAST..=ids::KILL_LOCAL).contains(&x) => "VPN kill switch exemption",
         ids::QUIET => "Quiet macOS services",
-        x if (FIRST..=ids::TRUSTED_FIRST).contains(&x) => "Trusted network app",
+        x if (ids::TRUSTED_LAST..=ids::TRUSTED_FIRST).contains(&x) => "Trusted network app",
+        ids::LOCK_DENY => "Lockdown (only essential connections)",
+        x if (ids::LOCK_LAST..ids::LOCK_DENY).contains(&x) => "Lockdown exemption",
+        x if (ids::SCHEDULE_LAST..=ids::SCHEDULE_FIRST).contains(&x) => "Schedule",
+        x if (ids::BUDGET_LAST..=ids::BUDGET_FIRST).contains(&x) => "Daily time budget used up",
         _ => return None,
     })
 }

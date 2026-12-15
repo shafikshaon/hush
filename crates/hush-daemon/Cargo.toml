@@ -30,6 +30,8 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "sync", "tim
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
+plist = "1.10.5"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2.191"
 security-framework = "3.7.0"

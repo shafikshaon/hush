@@ -832,3 +832,184 @@ fn blocked_countries_become_a_generated_list() {
     d.countries_built(Vec::new(), Ok(Vec::new()), 6);
     assert!(d.lists.iter().all(|l| l.category != COUNTRY_CATEGORY), "removed when no country is blocked");
 }
+
+fn item(path: &str, program: &str) -> hush_ipc::StartupItem {
+    hush_ipc::StartupItem { kind: "Launch agent for all users".into(), path: path.into(), program: program.into(), team: None, modified: 0 }
+}
+
+#[test]
+fn startup_items_baseline_then_report_new_ones() {
+    let mut r = rig();
+    let d = &mut r.d;
+    d.backups_dir = r.dir.join("backups");
+    let base = vec![item("/Library/LaunchAgents/a.plist", "/opt/a")];
+    assert!(notices(&d.startup_scanned(base.clone(), 1)).is_empty(), "the first scan is the baseline");
+    assert!(notices(&d.startup_scanned(base.clone(), 2)).is_empty());
+    let mut more = base.clone();
+    more.push(item("/Library/LaunchAgents/evil.plist", "/tmp/.x"));
+    let n = notices(&d.startup_scanned(more.clone(), 3));
+    assert!(matches!(&n[..], [hush_ipc::Notice::StartupItem(i)] if i.program == "/tmp/.x"));
+    // The baseline survives a restart of the service.
+    d.startup = None;
+    assert!(notices(&d.startup_scanned(more, 4)).is_empty());
+    let Response::StartupItems(list) = d.handle_request(Request::StartupItems, 5).0 else { panic!() };
+    assert_eq!(list.len(), 2);
+}
+
+#[test]
+fn scans_are_reported_and_blocked_for_a_day() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let attacker = "198.51.100.9";
+    let mut seen = Vec::new();
+    for i in 0..30u64 {
+        let mut f = flow(100 + i, "x", 22);
+        f.direction = Direction::Incoming;
+        f.hostname = None;
+        f.remote = format!("{attacker}:{}", 40000 + i).parse().unwrap();
+        f.local = Some("192.168.1.5:22".parse().unwrap());
+        seen.extend(notices(&d.handle_ext(ExtToDaemon::Flow { info: f, outcome: FlowOutcome::Silent(Action::Allow) }, 10_000)));
+    }
+    assert!(matches!(&seen[..], [hush_ipc::Notice::Scan { attempts: 30, blocked: true, .. }]), "{seen:?}");
+    let rule = d.rules.iter().find(|r| r.meta.notes == SCANNER_NOTE).expect("blocked");
+    assert_eq!(rule.rule.expires_at, Some(10_000 + 86_400));
+}
+
+#[test]
+fn devices_baseline_then_new_ones() {
+    let mut r = rig();
+    let d = &mut r.d;
+    d.ssid = Some("Home".into());
+    let dev = |mac: &str| hush_ipc::Device {
+        network: String::new(),
+        mac: mac.into(),
+        ip: "192.168.1.20".into(),
+        name: None,
+        vendor: None,
+        first_seen: 0,
+        last_seen: 0,
+    };
+    assert!(notices(&d.devices_scanned(None, vec![dev("aa:aa:aa:aa:aa:aa")], 1)).is_empty(), "first sweep of a network");
+    let n = notices(&d.devices_scanned(None, vec![dev("aa:aa:aa:aa:aa:aa"), dev("bb:bb:bb:bb:bb:bb")], 2));
+    assert!(matches!(&n[..], [hush_ipc::Notice::NewDevice(x)] if x.mac == "bb:bb:bb:bb:bb:bb" && x.network == "Home"));
+    let Response::Devices(list) = d.handle_request(Request::Devices, 3).0 else { panic!() };
+    assert_eq!(list.len(), 2);
+}
+
+#[test]
+fn sensors_are_logged_and_flagged_when_locked() {
+    let mut r = rig();
+    let d = &mut r.d;
+    assert!(notices(&d.sensors_changed(vec![("Microphone".into(), "net.whatsapp.WhatsApp".into())], 100)).is_empty());
+    d.sensors_changed(vec![], 160);
+    d.locked = true;
+    let n = notices(&d.sensors_changed(vec![("Camera".into(), "com.example.spy".into())], 200));
+    assert!(matches!(&n[..], [hush_ipc::Notice::SensorWhileLocked { sensor, .. }] if sensor == "Camera"));
+    let Response::SensorLog(log) = d.handle_request(Request::SensorLog(0), 300).0 else { panic!() };
+    assert_eq!(log.len(), 2);
+    assert!(log.iter().any(|l| l.app == "net.whatsapp.WhatsApp" && l.end == Some(160)));
+}
+
+#[test]
+fn unlocking_after_a_while_summarises_what_connected() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let t = 1_797_364_800;
+    d.handle_request(Request::SetLocked(true), t);
+    d.handle_ext(ExtToDaemon::Flow { info: flow(1, "sync.example", 443), outcome: FlowOutcome::Silent(Action::Allow) }, t + 60);
+    d.handle_ext(ExtToDaemon::Stats { flow_id: 1, bytes_in: 10, bytes_out: 9_000 }, t + 61);
+    d.tick(t + 62);
+    let (_, out) = d.handle_request(Request::SetLocked(false), t + 1_200);
+    let n = notices(&out);
+    let Some(hush_ipc::Notice::WhileAway(s)) = n.first() else { panic!("{n:?}") };
+    assert_eq!(s.apps[0].0, "Safari");
+    assert_eq!(s.apps[0].2, 9_000, "bytes sent");
+    let (_, out) = d.handle_request(Request::SetLocked(true), t + 1_300);
+    let (_, out2) = d.handle_request(Request::SetLocked(false), t + 1_310);
+    assert!(notices(&out).is_empty() && notices(&out2).is_empty(), "short locks are not summarised");
+}
+
+#[test]
+fn schedules_switch_rules_on_and_off_with_the_clock() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let monday = 1_797_206_400;
+    set(d, monday, |s| {
+        s.schedules = vec![hush_core::schedule::Schedule {
+            name: "Focus".into(),
+            enabled: true,
+            days: [true; 7],
+            start: 9 * 60,
+            end: 10 * 60,
+            block: hush_core::schedule::BlockTarget::Domains(vec!["youtube.com".into()]),
+        }]
+    });
+    let blocking = |d: &Daemon| d.rule_set().rules.iter().any(|r| r.id.0 == crate::guard::ids::SCHEDULE_FIRST);
+    assert!(!blocking(d));
+    let out = d.refresh_guard(monday + 9 * 3600 + 5);
+    assert!(blocking(d));
+    assert!(notices(&out).iter().any(|n| matches!(n, hush_ipc::Notice::ScheduleStarted(x) if x == "Focus")));
+    d.refresh_guard(monday + 10 * 3600);
+    assert!(!blocking(d), "ends on time");
+}
+
+#[test]
+fn budgets_block_after_the_daily_minutes() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let t = 1_797_364_800;
+    set(d, t, |s| {
+        s.budgets = vec![hush_core::schedule::Budget { name: "YouTube".into(), domains: vec!["youtube.com".into()], minutes: 3 }]
+    });
+    let mut out = Vec::new();
+    for m in 0..4u64 {
+        d.handle_ext(
+            ExtToDaemon::Flow { info: flow(10 + m, "rr1.googlevideo.com", 443), outcome: FlowOutcome::Silent(Action::Allow) },
+            t + m * 60,
+        );
+        d.handle_ext(ExtToDaemon::Stats { flow_id: 10 + m, bytes_in: 1_000_000, bytes_out: 0 }, t + m * 60 + 1);
+        out.extend(d.tick(t + m * 60 + 2));
+    }
+    out.extend(d.check_usage(t + 300));
+    assert!(notices(&out).iter().any(|n| matches!(n, hush_ipc::Notice::Budget { used: 3, limit: 3, .. })), "{:?}", notices(&out));
+    assert!(d.rule_set().rules.iter().any(|r| r.id.0 == crate::guard::ids::BUDGET_FIRST));
+    let Response::BudgetUsage(u) = d.handle_request(Request::BudgetUsage, t + 301).0 else { panic!() };
+    assert_eq!(u, vec![("YouTube".to_owned(), 4, 3)]);
+}
+
+#[test]
+fn lookalikes_notify_as_threats() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let rec = |name: &str, blocked: Option<&str>| hush_ipc::DnsRecord {
+        ts: 1,
+        app: Some("Safari".into()),
+        name: name.into(),
+        qtype: "A".into(),
+        rcode: "NOERROR".into(),
+        answers: vec![],
+        resolver: "x".into(),
+        millis: 1,
+        blocked: blocked.map(str::to_owned),
+    };
+    let n = notices(&d.handle_ext(ExtToDaemon::Dns(rec("xn--pypal-4ve.com", Some("lookalike:paypal.com"))), 1));
+    assert!(
+        matches!(&n[..], [hush_ipc::Notice::Lookalike { imitates, blocked: true, name, .. }] if imitates == "paypal.com" && name == "pаypal.com"),
+        "{n:?}"
+    );
+    // With blocking off, a lookalike is still reported.
+    set(d, 2, |s| s.dns.block_lookalikes = false);
+    let n = notices(&d.handle_ext(ExtToDaemon::Dns(rec("paypa1.com", None)), 3));
+    assert!(matches!(&n[..], [hush_ipc::Notice::Lookalike { blocked: false, .. }]));
+    assert!(notices(&d.handle_ext(ExtToDaemon::Dns(rec("www.paypal.com", None)), 4)).is_empty());
+}
+
+#[test]
+fn lockdown_is_a_builtin_rule() {
+    let mut r = rig();
+    let d = &mut r.d;
+    set(d, 1, |s| s.lockdown = true);
+    assert!(d.rule_set().rules.iter().any(|r| r.id.0 == crate::guard::ids::LOCK_DENY && r.priority == hush_core::Priority::High));
+    set(d, 2, |s| s.lockdown = false);
+    assert!(!d.rule_set().rules.iter().any(|r| r.id.0 == crate::guard::ids::LOCK_DENY));
+}

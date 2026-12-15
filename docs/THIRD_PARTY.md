@@ -20,6 +20,10 @@
 
 Removed during development: URLhaus host file (requires an Auth-Key since October 2026).
 
+## Hardware makers
+
+The IEEE MA-L registry (https://standards-oui.ieee.org/oui/oui.csv) is downloaded at run time, only when the device list is on, to name device makers. It is not shipped.
+
 ## DNS resolver presets
 
 Quad9, Cloudflare, Mullvad, AdGuard and AdGuard Family are public services used under their own terms. Addresses come from each provider's public documentation (AdGuard: https://adguard-dns.io/en/public-dns.html).

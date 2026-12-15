@@ -177,7 +177,7 @@ impl Daemon {
     }
 
     /// Names in the advertising and tracking lists, whether or not they are switched on.
-    fn tracker_sets(&self) -> (HashSet<&str>, HashSet<&str>) {
+    pub(super) fn tracker_sets(&self) -> (HashSet<&str>, HashSet<&str>) {
         let mut hosts = HashSet::new();
         let mut domains = HashSet::new();
         for l in self.lists.iter().filter(|l| TRACKER_CATEGORIES.contains(&l.category.as_str())) {
@@ -211,6 +211,41 @@ impl Daemon {
                 }
                 Err(e) => tracing::warn!(%e, "upload check failed"),
             }
+        }
+        // Time budgets: minutes of real traffic to the sites since local midnight.
+        if !self.settings.budgets.is_empty() {
+            let midnight = local_midnight(now, self.platform.utc_offset);
+            let mut usage = Vec::new();
+            let mut exhausted = Vec::new();
+            for (i, b) in self.settings.budgets.clone().iter().enumerate() {
+                let used = self.store.active_minutes(midnight, &crate::guard::expand_domains(&b.domains)).unwrap_or(0);
+                usage.push((b.name.clone(), used, b.minutes));
+                if used >= b.minutes {
+                    exhausted.push(i);
+                    out.extend(self.notice_once(
+                        &format!("budget:{}:{midnight}", b.name),
+                        now,
+                        86_400,
+                        Notice::Budget { name: b.name.clone(), used, limit: b.minutes },
+                    ));
+                } else if used * 5 >= b.minutes * 4 {
+                    out.extend(self.notice_once(
+                        &format!("budget80:{}:{midnight}", b.name),
+                        now,
+                        86_400,
+                        Notice::Budget { name: b.name.clone(), used, limit: b.minutes },
+                    ));
+                }
+            }
+            self.budget_usage = usage;
+            if exhausted != self.budget_exhausted {
+                self.budget_exhausted = exhausted;
+                out.extend(self.publish());
+            }
+        } else if !self.budget_exhausted.is_empty() {
+            self.budget_exhausted.clear();
+            self.budget_usage.clear();
+            out.extend(self.publish());
         }
         if !self.settings.data_limits.is_empty() {
             let midnight = local_midnight(now, self.platform.utc_offset);

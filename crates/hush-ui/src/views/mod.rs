@@ -16,12 +16,14 @@ pub(crate) mod menu;
 pub mod monitor;
 mod network;
 mod profiles;
-mod reports;
+pub(crate) mod reports;
 pub(crate) mod rules;
 mod security;
 mod settings;
 #[cfg(target_os = "macos")]
 mod setup_page;
+mod threats;
+mod time;
 pub(crate) mod why;
 
 pub(crate) const CSS: &str = include_str!("style.css");
@@ -204,6 +206,11 @@ async fn follow_link(s: &Store, action: crate::urlcmd::UrlAction, mut page: Sign
             }
             Ok(())
         }
+        UrlAction::Lockdown(on) => {
+            network::update_settings(s, |st| st.lockdown = on).await?;
+            menu.toast(if on { "Lockdown on" } else { "Lockdown off" });
+            Ok(())
+        }
         UrlAction::Open(name) => {
             let p = match name.as_str() {
                 "monitor" => Page::Monitor,
@@ -213,6 +220,8 @@ async fn follow_link(s: &Store, action: crate::urlcmd::UrlAction, mut page: Sign
                 "dns" => Page::Dns,
                 "network" => Page::Network,
                 "report" | "reports" => Page::Reports,
+                "threats" => Page::Threats,
+                "time" => Page::Time,
                 "profiles" => Page::Profiles,
                 "settings" => Page::Settings,
                 "about" => Page::About,
@@ -340,6 +349,8 @@ pub(crate) enum Page {
     Settings,
     Network,
     Reports,
+    Threats,
+    Time,
     Setup,
     About,
 }
@@ -411,6 +422,10 @@ fn use_background() {
                             hush_ipc::Notice::FirstConnection { app, .. } => {
                                 let (path, signed) = (app.path.clone(), app.code_id.is_some());
                                 tokio::task::spawn_blocking(move || crate::notify::assess(&path, signed)).await.ok()
+                            }
+                            hush_ipc::Notice::StartupItem(item) => {
+                                let program = item.program.split(' ').next().unwrap_or("").to_owned();
+                                tokio::task::spawn_blocking(move || crate::notify::assess(&program, true)).await.ok()
                             }
                             _ => None,
                         };
@@ -623,6 +638,8 @@ fn App() -> Element {
                 {nav(Page::Blocklists, "Blocklists", 0)}
                 {nav(Page::Dns, "DNS Protection", 0)}
                 {nav(Page::Network, "Network", 0)}
+                {nav(Page::Threats, "Threat Watch", 0)}
+                {nav(Page::Time, "Time", 0)}
                 {nav(Page::Reports, "Privacy Report", 0)}
                 {nav(Page::Profiles, "Profiles", 0)}
                 {nav(Page::Settings, "Settings", 0)}
@@ -657,6 +674,18 @@ fn App() -> Element {
                         button { class: "btn", onclick: { let s = s.clone(); move |_| set_temporary(&s, true, 0, menu) }, "Stop learning" }
                     }
                 }
+                if guard.lockdown {
+                    div { class: "banner bad row",
+                        span { class: "grow", b { "Lockdown is on. " } "Only the local network, your VPN and macOS's own services can connect." }
+                        button { class: "btn", onclick: move |_| command(Command::Link(crate::urlcmd::UrlAction::Lockdown(false))), "End lockdown" }
+                    }
+                }
+                if !guard.schedules.is_empty() && page() != Page::Time {
+                    div { class: "banner row",
+                        span { class: "grow", {format!("Schedule active: {}.", guard.schedules.join(", "))} }
+                        button { class: "btn", onclick: move |_| page.set(Page::Time), "Details" }
+                    }
+                }
                 if guard.kill_switch_active && page() != Page::Network {
                     div { class: "banner bad row",
                         span { class: "grow", "Kill switch: the internet is blocked until a VPN connects." }
@@ -681,6 +710,8 @@ fn App() -> Element {
                     Page::Dns => rsx! { dns::Dns {} },
                     Page::Network => rsx! { network::Network {} },
                     Page::Reports => rsx! { reports::Reports {} },
+                    Page::Threats => rsx! { threats::Threats {} },
+                    Page::Time => rsx! { time::Time {} },
                     Page::Profiles => rsx! { profiles::Profiles {} },
                     Page::Settings => rsx! { settings::Settings {} },
                     Page::Setup => setup_view(),

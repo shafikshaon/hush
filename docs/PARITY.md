@@ -152,6 +152,16 @@ Status:
 | X.31 | Newly registered domain lists | done | catalog entries (HaGeZi NRD) |
 | X.32 | Exact per-site grouping (browser helper) | done | `native_messages`, `manifests_agree`, `browser_helper_labels_connections_with_their_page` |
 | X.33 | Encrypted database | done | `encrypted_databases_migrate_and_need_the_key` |
+| X.34 | Lookalike-site detection and blocking | done | `catches_lookalikes`, `leaves_real_sites_alone`, `lookalikes_are_blocked_unless_you_allow_them`, `lookalikes_notify_as_threats`; zero false positives over 378 real names |
+| X.35 | Startup item monitor | done | `startup_items`, `startup_items_baseline_then_report_new_ones` |
+| X.36 | Exposure audit and scan blocking | done | `lsof_output`, `scans_and_attacks`, `scans_are_reported_and_blocked_for_a_day` |
+| X.37 | Schedules | done | `windows`, `lockdown_schedules_and_budgets`, `schedules_switch_rules_on_and_off_with_the_clock` |
+| X.38 | Daily time budgets | done | `devices_sensors_and_budget_minutes`, `budgets_block_after_the_daily_minutes` |
+| X.39 | Lockdown | done | `lockdown_schedules_and_budgets`, `lockdown_is_a_builtin_rule` |
+| X.40 | Block one app's trackers | done | `AppTrackers` request; tracker sets as in X.29 |
+| X.41 | While-you-were-away summary | done | `unlocking_after_a_while_summarises_what_connected` |
+| X.42 | Camera, microphone and screen log | done | `sensor_lines`, `sensors_are_logged_and_flagged_when_locked` |
+| X.43 | Device list and new-device alerts | done | `arp_and_vendors`, `devices_baseline_then_new_ones` |
 
 ## 3.8 CLI
 

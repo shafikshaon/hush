@@ -45,6 +45,7 @@ pub fn main_from_args() -> anyhow::Result<()> {
             check_peers: !args.no_peer_checks,
             download_geo: !args.no_geo_download,
             encrypt_database: !args.no_peer_checks,
+            watch_system: !args.no_peer_checks,
         };
         if args.simulate {
             let ext = args.ext_socket;

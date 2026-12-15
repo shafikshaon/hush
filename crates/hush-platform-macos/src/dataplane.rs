@@ -201,14 +201,20 @@ impl DataPlane {
             port: 0,
             hostname: Some(name),
         };
-        let d = engine.decide(&conn, now)?;
-        if d.action != Action::Deny || !matches!(d.specificity.remote_rank, 6 | 7) {
-            return None;
+        let d = engine.decide(&conn, now);
+        let by_name = d.filter(|d| matches!(d.specificity.remote_rank, 6 | 7));
+        match by_name {
+            Some(d) if d.action == Action::Deny => Some(match d.matched {
+                Matched::Rule(r) => format!("rule:{}", r.0),
+                Matched::Blocklist(l) => format!("list:{}", l.0),
+            }),
+            // Your "always allow" for the name beats lookalike detection.
+            Some(d) if d.action == Action::Allow => None,
+            _ if self.dns_settings.as_ref().is_some_and(|s| s.block_lookalikes) => {
+                hush_core::lookalike::imitates(name).map(|brand| format!("lookalike:{brand}"))
+            }
+            _ => None,
         }
-        Some(match d.matched {
-            Matched::Rule(r) => format!("rule:{}", r.0),
-            Matched::Blocklist(l) => format!("list:{}", l.0),
-        })
     }
 
     fn is_own_extension(info: &FlowInfo) -> bool {
@@ -426,6 +432,24 @@ mod tests {
         assert_eq!(dp.dns_block(&app, "www.adult.test", 0).as_deref(), Some("rule:1"));
         assert_eq!(dp.dns_block(&app, "web.test", 0), None, "port-specific rules do not block lookups");
         assert_eq!(dp.dns_block(&app, "other.test", 0), None, "deny-anywhere rules do not block lookups");
+    }
+
+    #[test]
+    fn lookalikes_are_blocked_unless_you_allow_them() {
+        let mut dp = DataPlane::new(true);
+        dp.daemon_connected();
+        load(&mut dp, vec![Rule::new(1, Action::Allow, RemoteMatcher::Domains(vec!["paypa1.com".into()]))]);
+        let app = flow(1, 6, "1.2.3.4:443", None).app.identity;
+        assert_eq!(dp.dns_block(&app, "rnicrosoft.com", 0), None, "only once DNS settings arrive");
+        let mut st = hush_core::Settings::default().dns;
+        st.block_lookalikes = true;
+        dp.handle(DaemonToExt::Dns(st.clone()));
+        assert_eq!(dp.dns_block(&app, "login.rnicrosoft.com", 0).as_deref(), Some("lookalike:microsoft.com"));
+        assert_eq!(dp.dns_block(&app, "paypa1.com", 0), None, "your allow rule wins");
+        assert_eq!(dp.dns_block(&app, "www.microsoft.com", 0), None);
+        st.block_lookalikes = false;
+        dp.handle(DaemonToExt::Dns(st));
+        assert_eq!(dp.dns_block(&app, "rnicrosoft.com", 0), None, "can be switched off");
     }
 
     #[test]

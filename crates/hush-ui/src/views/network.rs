@@ -190,6 +190,8 @@ pub fn Network() -> Element {
             div { class: "muted", style: "margin-top:6px", "A profile chosen here switches on automatically on that network (Settings → switch profiles automatically). Create profiles on the Profiles page." }
         }
 
+        Devices {}
+
         h2 { "Away mode" }
         div { class: "card row",
             div { class: "grow", b { "While the screen is locked" } div { class: "muted small", "New connections that no rule allows are blocked silently, so nothing new starts talking while you are away. Needs the Hush app running." } }
@@ -251,6 +253,56 @@ pub fn Network() -> Element {
                 } }, "Add limit" }
             }
             div { class: "muted", "Apps appear here once they have connected recently. \"Today\" is your local day." }
+        }
+    }
+}
+
+/// Devices seen on the current network.
+#[component]
+pub fn Devices() -> Element {
+    let s = use_store();
+    let menu = use_menu();
+    let version = s.data().rules_version;
+    let data = {
+        let s = s.clone();
+        use_resource(move || {
+            let s = s.clone();
+            async move {
+                let _ = version;
+                let devices = match s.call(Request::Devices).await {
+                    Response::Devices(d) => d,
+                    _ => Vec::new(),
+                };
+                let on = matches!(s.call(Request::GetSettings).await, Response::Settings(st) if st.scan_devices);
+                (devices, on)
+            }
+        })
+    };
+    let (devices, on) = data.read().clone().unwrap_or_default();
+    let now = super::now();
+    rsx! {
+        h2 { "Devices on this network" }
+        div { class: "card small",
+            div { class: "row",
+                div { class: "grow muted", "Hush checks every 10 minutes which devices answer on your network, and tells you when a new one joins. The first check of a network only learns what is there." }
+                input { r#type: "checkbox", checked: on, onchange: { let s = s.clone(); move |e: FormEvent| { let v = e.checked(); let s = s.clone(); spawn(async move { if let Err(err) = update_settings(&s, |st| st.scan_devices = v).await { menu.toast(err); } }); } } }
+            }
+            if devices.is_empty() { div { class: "muted", style: "margin-top:6px", "No devices recorded yet." } }
+            table { style: "margin-top:6px",
+                thead { tr { th { "Device" } th { "Maker" } th { "Address" } th { "First seen" } th { "Last seen" } } }
+                tbody {
+                    for d in devices {
+                        tr { key: "{d.mac}",
+                            td { {d.name.clone().unwrap_or_else(|| "Unknown".into())} }
+                            td { class: "muted", title: "{d.mac}", {d.vendor.clone().unwrap_or_else(|| d.mac.clone())} }
+                            td { "{d.ip}" }
+                            td { class: "muted", {hush_core::time::format_utc(d.first_seen)} }
+                            td { class: if now.saturating_sub(d.last_seen) < 1200 { "status-ok" } else { "muted" },
+                                {if now.saturating_sub(d.last_seen) < 1200 { "now".to_owned() } else { hush_core::time::format_utc(d.last_seen) }} }
+                        }
+                    }
+                }
+            }
         }
     }
 }

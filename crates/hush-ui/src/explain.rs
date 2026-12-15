@@ -55,6 +55,9 @@ pub fn connection(c: &ConnectionEvent, rule: Option<&RuleRecord>, list: Option<&
             let name = builtin::builtin_name(id.0).unwrap_or("A built-in rule");
             let (page, what) = match id.0 {
                 x if x == builtin::ids::KILL_DENY => ("Network", "connect your VPN, pause the kill switch, or trust this network"),
+                x if (builtin::ids::LOCK_LAST..=builtin::ids::LOCK_DENY).contains(&x) => ("Time", "End lockdown"),
+                x if (builtin::ids::SCHEDULE_LAST..=builtin::ids::SCHEDULE_FIRST).contains(&x) => ("Time", "the schedule that is active"),
+                x if (builtin::ids::BUDGET_LAST..=builtin::ids::BUDGET_FIRST).contains(&x) => ("Time", "raise or remove the time budget"),
                 x if x == builtin::ids::QUIET => ("Settings", "Quiet macOS services"),
                 x if x >= builtin::ids::BYPASS_DOH => ("DNS Protection", "Bypass protection, or add the app as a trusted network app"),
                 x if (builtin::ids::PLAINTEXT_LAST..=builtin::ids::PLAINTEXT_FIRST).contains(&x) => {
@@ -126,7 +129,7 @@ pub fn short(by: DecidedBy) -> String {
 
 /// High-priority built-in rules: an ordinary allow rule cannot override them.
 fn x_is_high(id: u64) -> bool {
-    (builtin::ids::KILL_LAST..=builtin::ids::KILL_DENY).contains(&id)
+    (builtin::ids::KILL_LAST..=builtin::ids::KILL_DENY).contains(&id) || (builtin::ids::BUDGET_LAST..=builtin::ids::LOCK_DENY).contains(&id)
 }
 
 /// Explains a DNS answer from its "blocked" reason.

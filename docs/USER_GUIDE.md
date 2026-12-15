@@ -190,6 +190,40 @@ Security Checkup → **Run leak test** checks three things, using only Hush's ow
   - An administrator of this Mac can still reach the key, so FileVault remains the main protection.
 - Daily backups contain rules and settings only, no history, and are not encrypted.
 
+## Threat Watch
+
+- **Fake sites:** names made to pass for well-known sites, like `paypa1.com`, `rnicrosoft.com`, or `pаypal.com` with a Cyrillic letter, are blocked at DNS (with DNS filtering on), and you get a notification. An "Always allow" for the name wins.
+- **Startup items:**
+  - Shows every launch daemon, launch agent and system extension.
+  - Anything new or changed is reported within a minute.
+  - **Check** runs Gatekeeper on the program.
+- **Open to the network:**
+  - Lists the programs other devices can connect to.
+  - An address that makes 30 attempts, or tries 8 ports, within a minute is blocked for 24 hours. Hush only sees attempts that reach a program that is listening.
+- **Camera, microphone and screen:**
+  - A log of which app used them, for how long, and what it sent meanwhile.
+  - Use while the screen is locked is reported at once.
+
+## Time
+
+- **Lockdown:** blocks everything except the local network, your trusted network apps (VPN) and macOS's own services.
+  - It's also in the menu bar menu, and available as `hush://lockdown/on` and `/off`.
+- **Daily time budgets:**
+  - Minutes a day for sites such as YouTube or social media, counted only while they move data.
+  - At 80% you get a warning. At 100% the sites are blocked until midnight.
+- **Schedules:** recurring blocks in local time: sites, a blocklist category, or everything except chosen apps.
+  - They can run overnight, for example 23:00–06:00.
+  - They override your allow rules while active.
+
+## Per-app privacy
+
+- **Block trackers** (Privacy Report, or right-click an app in the Network Monitor): one rule blocks the tracking names that app used in the last 30 days, for that app only.
+- **While you were away:** after the screen has been locked for 10 minutes or more, a notification lists the apps that connected. The Privacy Report also shows it.
+
+## Devices
+
+The Network page lists the devices on your network, with maker and address. Every 10 minutes Hush sends one tiny packet to each address, up to 1,024 addresses. The first check of a network only learns what is there. After that, each new device triggers a notification.
+
 ## Profiles
 
 Rules can belong to a profile; rules without one always apply. Profiles switch automatically by Wi-Fi network (needs Location access for Hush), router, or DNS domain. If no profile matches, the default rules apply.

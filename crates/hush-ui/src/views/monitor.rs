@@ -441,6 +441,26 @@ fn group_menu(
     }
     if let (GroupBy::App, Some(c)) = (by, sample) {
         v.push(Entry::Sep);
+        let app = c.app.clone();
+        let s2 = s.clone();
+        v.push(Entry::item(format!("Block {}'s trackers", app.name), move || {
+            let s = s2.clone();
+            let app = app.clone();
+            spawn(async move {
+                let since = super::now().saturating_sub(30 * 86_400);
+                let Response::Names(names) = s.call(Request::AppTrackers { app: app.name.clone(), since }).await else { return };
+                if names.is_empty() {
+                    menu.toast("No tracking names found for this app");
+                    return;
+                }
+                let n = names.len();
+                menu.call(
+                    &s,
+                    Request::PutRule(Box::new(super::reports::tracker_rule(&app, names, super::now()))),
+                    format!("Blocked {n} tracking names"),
+                );
+            });
+        }));
         for (action, verb) in [(Action::Allow, "Allow"), (Action::Deny, "Deny")] {
             let mut rec = quick_rule(c, action, None);
             rec.rule.remote = RemoteMatcher::Any;

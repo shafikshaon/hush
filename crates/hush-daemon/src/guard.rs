@@ -104,62 +104,7 @@ pub fn quiet_rules(s: &Settings) -> Vec<Rule> {
     vec![r]
 }
 
-/// Domains that belong to the same site. Sources: the sites' own
-/// documentation of the domains they serve from (facts, not a copied list).
-pub const SITE_FAMILIES: &[&[&str]] = &[
-    &["youtube.com", "ytimg.com", "googlevideo.com", "ggpht.com", "youtube-nocookie.com", "youtu.be", "youtubei.googleapis.com"],
-    &["google.com", "gstatic.com", "googleapis.com", "googleusercontent.com", "gvt1.com", "gvt2.com", "google.co.uk", "withgoogle.com"],
-    &["facebook.com", "fbcdn.net", "facebook.net", "fb.com", "fbsbx.com", "messenger.com"],
-    &["instagram.com", "cdninstagram.com"],
-    &["whatsapp.com", "whatsapp.net"],
-    &["twitter.com", "x.com", "twimg.com", "t.co"],
-    &[
-        "apple.com",
-        "icloud.com",
-        "icloud-content.com",
-        "apple-cloudkit.com",
-        "mzstatic.com",
-        "cdn-apple.com",
-        "aaplimg.com",
-        "apple-dns.net",
-    ],
-    &[
-        "microsoft.com",
-        "live.com",
-        "microsoftonline.com",
-        "office.com",
-        "office.net",
-        "msftauth.net",
-        "msauth.net",
-        "sharepoint.com",
-        "onedrive.com",
-    ],
-    &["amazon.com", "media-amazon.com", "ssl-images-amazon.com", "amazon.co.uk"],
-    &["netflix.com", "nflxvideo.net", "nflximg.net", "nflxso.net", "nflxext.com"],
-    &["github.com", "githubusercontent.com", "githubassets.com", "github.io"],
-    &["linkedin.com", "licdn.com"],
-    &["reddit.com", "redditmedia.com", "redd.it", "redditstatic.com"],
-    &["wikipedia.org", "wikimedia.org"],
-    &["spotify.com", "scdn.co", "spotifycdn.com"],
-    &["slack.com", "slack-edge.com", "slack-msgs.com"],
-    &["zoom.us", "zoom.com"],
-    &["dropbox.com", "dropboxusercontent.com", "dropboxstatic.com"],
-    &["tiktok.com", "tiktokcdn.com", "tiktokv.com"],
-    &["twitch.tv", "jtvnw.net", "ttvnw.net"],
-    &["discord.com", "discord.gg", "discordapp.com", "discordapp.net"],
-    &["anthropic.com", "claude.ai"],
-];
-
-/// A site's family key: the first domain of its family, or the domain itself.
-pub fn family(host: &str) -> String {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    for fam in SITE_FAMILIES {
-        if fam.iter().any(|d| host == *d || host.ends_with(&format!(".{d}"))) {
-            return fam[0].to_owned();
-        }
-    }
-    hush_core::name::registrable_domain(&host)
-}
+pub use hush_core::name::{SITE_FAMILIES, family};
 
 /// Smart alerts: an enabled, unexpired allow rule for this program whose
 /// server belongs to the same site as `host`.
@@ -175,6 +120,127 @@ pub fn smart_match(rules: &[RuleRecord], app: &ProcessIdentity, host: &str, now:
             _ => false,
         })
         .map(|r| r.rule.id)
+}
+
+/// Exemptions every "block everything" rule keeps: the local network,
+/// trusted network apps (the VPN) and macOS's own services; all high priority.
+fn essential_allows(s: &Settings, mut next: impl FnMut() -> u64) -> Vec<Rule> {
+    let high = |id, remote| {
+        let mut r = Rule::new(id, Action::Allow, remote);
+        r.priority = Priority::High;
+        r
+    };
+    let mut out = vec![high(next(), RemoteMatcher::LocalNetwork)];
+    let mut services = high(next(), RemoteMatcher::Any);
+    services.process = ProcessMatcher::Group(MACOS_SERVICES_GROUP);
+    out.push(services);
+    for app in s.dns.trusted_apps.iter().take(40) {
+        let mut r = high(next(), RemoteMatcher::Any);
+        r.process = ProcessMatcher::Key(app.clone());
+        out.push(r);
+    }
+    out
+}
+
+/// Lockdown: everything denied except the essentials.
+pub fn lockdown_rules(s: &Settings) -> Vec<Rule> {
+    if !s.lockdown {
+        return Vec::new();
+    }
+    let mut deny = Rule::new(ids::LOCK_DENY, Action::Deny, RemoteMatcher::Any);
+    deny.priority = Priority::High;
+    let mut id = ids::LOCK_DENY;
+    let mut out = vec![deny];
+    out.extend(essential_allows(s, || {
+        id -= 1;
+        id
+    }));
+    out
+}
+
+/// Sites with their same-site domains (youtube.com brings ytimg.com, googlevideo.com…).
+pub fn expand_domains(domains: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for d in domains {
+        let Ok(d) = hush_core::name::normalize(d) else { continue };
+        let fam = family(&d);
+        let members: Vec<String> = hush_core::name::SITE_FAMILIES
+            .iter()
+            .find(|f| f[0] == fam)
+            .map(|f| f.iter().map(|x| (*x).to_owned()).collect())
+            .unwrap_or_default();
+        for x in std::iter::once(d).chain(members) {
+            if !out.contains(&x) {
+                out.push(x);
+            }
+        }
+    }
+    out
+}
+
+/// Indexes of the schedules blocking now.
+pub fn active_schedules(s: &Settings, now: UnixTime, utc_offset: i64) -> Vec<usize> {
+    s.schedules.iter().enumerate().filter(|(_, x)| x.active_at(now, utc_offset)).map(|(i, _)| i).collect()
+}
+
+/// Blocklist categories switched on by active schedules.
+pub fn schedule_categories(s: &Settings, active: &[usize]) -> Vec<String> {
+    active
+        .iter()
+        .filter_map(|i| match &s.schedules.get(*i)?.block {
+            hush_core::schedule::BlockTarget::Category(c) => Some(c.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Rules of active schedules: high priority, so an allow rule does not undo them.
+pub fn schedule_rules(s: &Settings, active: &[usize]) -> Vec<Rule> {
+    use hush_core::schedule::BlockTarget;
+    let mut id = ids::SCHEDULE_FIRST + 1;
+    let mut next = || {
+        id -= 1;
+        id
+    };
+    let mut out = Vec::new();
+    for i in active.iter().take(10) {
+        let Some(sch) = s.schedules.get(*i) else { continue };
+        match &sch.block {
+            BlockTarget::Category(_) => {}
+            BlockTarget::Domains(d) => {
+                let mut r = Rule::new(next(), Action::Deny, RemoteMatcher::Domains(expand_domains(d)));
+                r.priority = Priority::High;
+                out.push(r);
+            }
+            BlockTarget::EverythingExcept(apps) => {
+                let mut deny = Rule::new(next(), Action::Deny, RemoteMatcher::Any);
+                deny.priority = Priority::High;
+                out.push(deny);
+                for app in apps {
+                    let mut r = Rule::new(next(), Action::Allow, RemoteMatcher::Any);
+                    r.priority = Priority::High;
+                    r.process = ProcessMatcher::Key(app.clone());
+                    out.push(r);
+                }
+                out.extend(essential_allows(s, &mut next));
+            }
+        }
+    }
+    out
+}
+
+/// Rules for budgets used up today.
+pub fn budget_rules(s: &Settings, exhausted: &[usize]) -> Vec<Rule> {
+    exhausted
+        .iter()
+        .filter_map(|i| {
+            let b = s.budgets.get(*i)?;
+            let mut r = Rule::new(ids::BUDGET_FIRST - *i as u64, Action::Deny, RemoteMatcher::Domains(expand_domains(&b.domains)));
+            r.priority = Priority::High;
+            Some(r)
+        })
+        .take(90)
+        .collect()
 }
 
 #[cfg(test)]
@@ -342,7 +408,119 @@ mod tests {
     }
 
     #[test]
+    fn lockdown_schedules_and_budgets() {
+        use hush_core::schedule::{BlockTarget, Budget, Schedule};
+        let warp = ProcessKey::Code(CodeId { team: Some("68WVV388M8".into()), signing_id: "CloudflareWARP".into() });
+        let mut s = Settings { lockdown: true, ..Settings::default() };
+        s.dns.trusted_apps = vec![warp];
+        let chrome = ProcessIdentity {
+            path: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".into(),
+            code_id: Some(CodeId { team: Some("EQHXZ8M8AV".into()), signing_id: "com.google.Chrome".into() }),
+            uid: 501,
+            is_system: false,
+        };
+        let nsurl = ProcessIdentity {
+            path: "/usr/libexec/nsurlsessiond".into(),
+            code_id: Some(CodeId { team: None, signing_id: "com.apple.nsurlsessiond".into() }),
+            uid: 501,
+            is_system: false,
+        };
+        let warp_app = ProcessIdentity {
+            path: "/x/CloudflareWARP".into(),
+            code_id: Some(CodeId { team: Some("68WVV388M8".into()), signing_id: "CloudflareWARP".into() }),
+            uid: 0,
+            is_system: true,
+        };
+        let mut allow_chrome = Rule::new(1, Action::Allow, RemoteMatcher::Any);
+        allow_chrome.process = ProcessMatcher::Key(ProcessKey::Code(chrome.code_id.clone().unwrap()));
+        let build = |rules: Vec<Rule>| {
+            let mut all = vec![allow_chrome.clone()];
+            all.extend(rules);
+            Engine::build(&RuleSet {
+                rules: all,
+                app_groups: vec![hush_core::AppGroup { id: MACOS_SERVICES_GROUP, members: hush_core::GroupMembers::AppleServices }],
+                network: hush_core::net::NetworkContext { local_networks: vec!["192.168.1.0/24".parse().unwrap()], ..Default::default() },
+                ..RuleSet::default()
+            })
+            .unwrap()
+            .0
+        };
+        let decide = |e: &Engine, app: &ProcessIdentity, ip: &str, host: Option<&'static str>| {
+            e.decide(
+                &Connection {
+                    app,
+                    helper: None,
+                    direction: Direction::Outgoing,
+                    protocol: 6,
+                    remote_ip: ip.parse().unwrap(),
+                    port: 443,
+                    hostname: host,
+                },
+                0,
+            )
+            .map(|d| d.action)
+        };
+        let e = build(lockdown_rules(&s));
+        assert_eq!(decide(&e, &chrome, "93.184.215.14", None), Some(Action::Deny), "lockdown beats your allow rule");
+        assert_eq!(decide(&e, &chrome, "192.168.1.1", None), Some(Action::Allow), "local network");
+        assert_eq!(decide(&e, &nsurl, "17.1.1.1", None), Some(Action::Allow), "macOS services");
+        assert_eq!(decide(&e, &warp_app, "162.159.1.1", None), Some(Action::Allow), "the VPN");
+
+        s.lockdown = false;
+        let monday_9am_utc = 1_797_206_400 + 9 * 3600;
+        s.schedules = vec![
+            Schedule {
+                name: "Work".into(),
+                enabled: true,
+                days: [true, true, true, true, true, false, false],
+                start: 9 * 60,
+                end: 17 * 60,
+                block: BlockTarget::Domains(vec!["youtube.com".into()]),
+            },
+            Schedule {
+                name: "Social".into(),
+                enabled: true,
+                days: [true; 7],
+                start: 9 * 60,
+                end: 10 * 60,
+                block: BlockTarget::Category("Social media".into()),
+            },
+            Schedule {
+                name: "Night".into(),
+                enabled: true,
+                days: [true; 7],
+                start: 23 * 60,
+                end: 6 * 60,
+                block: BlockTarget::EverythingExcept(vec![]),
+            },
+        ];
+        let active = active_schedules(&s, monday_9am_utc, 0);
+        assert_eq!(active, vec![0, 1]);
+        assert_eq!(schedule_categories(&s, &active), vec!["Social media".to_owned()]);
+        let e = build(schedule_rules(&s, &active));
+        assert_eq!(
+            decide(&e, &chrome, "1.2.3.4", Some("rr3.googlevideo.com")),
+            Some(Action::Deny),
+            "the whole site, despite the allow rule"
+        );
+        assert_eq!(decide(&e, &chrome, "1.2.3.4", Some("www.bbc.co.uk")), Some(Action::Allow));
+        let night = active_schedules(&s, monday_9am_utc + 14 * 3600, 0);
+        assert_eq!(night, vec![2]);
+        let e = build(schedule_rules(&s, &night));
+        assert_eq!(decide(&e, &chrome, "93.184.215.14", None), Some(Action::Deny), "night: everything blocked");
+        assert_eq!(decide(&e, &nsurl, "17.1.1.1", None), Some(Action::Allow), "macOS still works");
+
+        s.budgets = vec![Budget { name: "YouTube".into(), domains: vec!["youtube.com".into()], minutes: 60 }];
+        let e = build(budget_rules(&s, &[0]));
+        assert_eq!(decide(&e, &chrome, "1.2.3.4", Some("i.ytimg.com")), Some(Action::Deny));
+        assert!(expand_domains(&["YouTube.com".into(), "example.org".into()]).contains(&"googlevideo.com".to_owned()));
+    }
+
+    #[test]
     fn builtin_names_cover_every_range() {
+        assert_eq!(builtin_name(ids::LOCK_DENY), Some("Lockdown (only essential connections)"));
+        assert_eq!(builtin_name(ids::SCHEDULE_FIRST - 3), Some("Schedule"));
+        assert_eq!(builtin_name(ids::BUDGET_FIRST), Some("Daily time budget used up"));
         assert!(builtin_name(ids::KILL_DENY).unwrap().contains("kill switch"));
         assert!(builtin_name(ids::PLAINTEXT_FIRST - 3).unwrap().contains("unencrypted"));
         assert!(builtin_name(ids::TRUSTED_FIRST - 5).unwrap().contains("Trusted"));

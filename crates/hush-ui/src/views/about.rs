@@ -12,6 +12,15 @@ const ICON: &[u8] = include_bytes!("../../assets/icon_128.png");
 /// What changed, newest first.
 pub const CHANGES: &[(&str, &[&str])] = &[
     (
+        "0.5.0",
+        &[
+            "Threat Watch: fake-site (lookalike) blocking, startup item monitor, programs open to the network with scan blocking, camera/microphone/screen log",
+            "Time: Lockdown, daily time budgets, schedules (sites, categories, or everything except chosen apps)",
+            "Block one app's trackers; summary of what connected while you were away",
+            "Device list on the Network page with new-device alerts",
+        ],
+    ),
+    (
         "0.4.0",
         &[
             "Fewer stalls: smart alerts, one alert per page load, snooze, learning mode, and an exact per-tab browser helper",

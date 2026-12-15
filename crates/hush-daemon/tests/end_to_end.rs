@@ -27,6 +27,7 @@ async fn daemon_simulator_and_client_work_together() {
         check_peers: false,
         download_geo: false,
         encrypt_database: false,
+        watch_system: false,
     };
     let daemon = tokio::spawn(hush_daemon::runtime::run(cfg.clone()));
     // Wait for the sockets.

@@ -49,6 +49,7 @@ pub fn use_why_untracked() -> Why {
 fn page_named(name: &str) -> Page {
     match name {
         "Network" => Page::Network,
+        "Time" => Page::Time,
         "DNS Protection" => Page::Dns,
         "Settings" => Page::Settings,
         _ => Page::Security,

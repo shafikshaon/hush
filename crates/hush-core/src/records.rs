@@ -412,6 +412,9 @@ pub struct DnsSettings {
     /// despite bypass protection and the unencrypted-traffic block.
     #[serde(default)]
     pub trusted_apps: Vec<crate::model::ProcessKey>,
+    /// Block names made to pass for well-known sites (paypa1.com).
+    #[serde(default = "yes")]
+    pub block_lookalikes: bool,
     /// Primary resolver.
     pub primary: Resolver,
     /// Used when the primary fails.
@@ -483,6 +486,27 @@ pub struct Settings {
     /// Which notifications to show.
     #[serde(default)]
     pub notifications: Notifications,
+    /// Lockdown: only the local network, trusted network apps and macOS's own services may connect.
+    #[serde(default)]
+    pub lockdown: bool,
+    /// Recurring blocks.
+    #[serde(default)]
+    pub schedules: Vec<crate::schedule::Schedule>,
+    /// Daily time allowances.
+    #[serde(default)]
+    pub budgets: Vec<crate::schedule::Budget>,
+    /// Watch for programs added to run at startup.
+    #[serde(default = "yes")]
+    pub watch_startup_items: bool,
+    /// Block addresses that hammer this Mac's open ports, for a day.
+    #[serde(default = "yes")]
+    pub block_scanners: bool,
+    /// Keep a log of camera, microphone and screen recording use.
+    #[serde(default = "yes")]
+    pub record_sensors: bool,
+    /// Keep a list of devices on your networks.
+    #[serde(default = "yes")]
+    pub scan_devices: bool,
 }
 
 fn yes() -> bool {
@@ -534,11 +558,33 @@ pub struct Notifications {
     pub networks: bool,
     /// Weekly privacy report.
     pub weekly_report: bool,
+    /// Lookalike sites, new startup items, port scans.
+    pub threats: bool,
+    /// A new device joined your network.
+    pub devices: bool,
+    /// Time budgets running out; schedules starting.
+    pub time: bool,
+    /// Summary of what connected while you were away.
+    pub away_summary: bool,
+    /// Camera or microphone used while the screen was locked.
+    pub sensors: bool,
 }
 
 impl Default for Notifications {
     fn default() -> Self {
-        Notifications { first_connection: true, uploads: true, blocked_sites: true, tamper: true, networks: true, weekly_report: true }
+        Notifications {
+            first_connection: true,
+            uploads: true,
+            blocked_sites: true,
+            tamper: true,
+            networks: true,
+            weekly_report: true,
+            threats: true,
+            devices: true,
+            time: true,
+            away_summary: true,
+            sensors: true,
+        }
     }
 }
 
@@ -581,6 +627,7 @@ impl Default for Settings {
                 block_bypass: false,
                 rebinding_protection: false,
                 trusted_apps: Vec::new(),
+                block_lookalikes: true,
                 primary,
                 fallback: None,
                 use_system_when_unavailable: true,
@@ -599,6 +646,13 @@ impl Default for Settings {
             data_limits: Vec::new(),
             upload_alert_mb: 250,
             notifications: Notifications::default(),
+            lockdown: false,
+            schedules: Vec::new(),
+            budgets: Vec::new(),
+            watch_startup_items: true,
+            block_scanners: true,
+            record_sensors: true,
+            scan_devices: true,
         }
     }
 }

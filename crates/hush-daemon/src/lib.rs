@@ -10,6 +10,7 @@ pub mod names;
 pub mod runtime;
 pub mod sim;
 pub mod state;
+pub mod watch;
 
 /// Entry point for the bundled `hushd` tool's C `main`.
 // The bundle's C `main` calls this symbol; nothing else is exported.

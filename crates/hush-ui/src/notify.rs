@@ -49,6 +49,58 @@ pub fn text(n: &Notice, prefs: &Notifications, reputation: Option<&str>) -> Opti
             m => (format!("{m} ended"), "Hush is back to your chosen mode.".into()),
         },
         Notice::BackupFailed(e) => ("Daily rule backup failed".into(), e.clone()),
+        Notice::Lookalike { name, imitates, app, blocked } if prefs.threats => (
+            format!("Possible fake site: {name}"),
+            format!(
+                "{}It imitates {imitates}. {}",
+                app.as_ref().map(|a| format!("{a} looked it up. ")).unwrap_or_default(),
+                if *blocked { "Hush blocked it." } else { "Lookalike blocking is off: do not enter passwords there." }
+            ),
+        ),
+        Notice::StartupItem(item) if prefs.threats => (
+            format!("New startup item: {}", item.path.rsplit('/').next().unwrap_or(&item.path)),
+            format!(
+                "{}: runs {}.{} If you did not just install something, check it on the Threat Watch page.",
+                item.kind,
+                item.program,
+                reputation.map(|r| format!(" {r}")).unwrap_or_default()
+            ),
+        ),
+        Notice::Scan { address, country, attempts, blocked } if prefs.threats => (
+            format!("{address} is probing this Mac"),
+            format!(
+                "{attempts} connection attempts in a minute{}. {}",
+                country.as_ref().map(|c| format!(" from {c}")).unwrap_or_default(),
+                if *blocked { "Blocked for 24 hours." } else { "Not blocked (Settings → block scanners)." }
+            ),
+        ),
+        Notice::SensorWhileLocked { sensor, app } if prefs.sensors => {
+            (format!("{sensor} used while the screen was locked"), format!("By {app}. See Threat Watch → Camera and microphone."))
+        }
+        Notice::NewDevice(d) if prefs.devices => (
+            format!("New device on {}", d.network),
+            format!(
+                "{} at {}{}.",
+                d.name.clone().or_else(|| d.vendor.clone()).unwrap_or_else(|| "An unknown device".into()),
+                d.ip,
+                d.vendor.as_ref().filter(|_| d.name.is_some()).map(|v| format!(" ({v})")).unwrap_or_default()
+            ),
+        ),
+        Notice::Budget { name, used, limit } if prefs.time => {
+            if used >= limit {
+                (format!("{name}: time is up for today"), format!("{used} of {limit} minutes used. Blocked until midnight."))
+            } else {
+                (format!("{name}: {} minutes left today", limit - used), format!("{used} of {limit} minutes used."))
+            }
+        }
+        Notice::ScheduleStarted(name) if prefs.time => {
+            (format!("Schedule \"{name}\" started"), "Its sites are blocked until it ends.".into())
+        }
+        Notice::WhileAway(s) if prefs.away_summary => {
+            let top: Vec<String> =
+                s.apps.iter().take(3).map(|(n, c, up, _)| format!("{n} ({c} connections, {} MB sent)", up / 1_000_000)).collect();
+            (format!("While you were away: {} apps connected", s.apps.len()), top.join(", "))
+        }
         _ => return None,
     })
 }
@@ -179,7 +231,12 @@ mod tests {
                     blocked_sites: false,
                     tamper: false,
                     networks: false,
-                    weekly_report: false
+                    weekly_report: false,
+                    threats: false,
+                    devices: false,
+                    time: false,
+                    away_summary: false,
+                    sensors: false,
                 },
                 None
             )

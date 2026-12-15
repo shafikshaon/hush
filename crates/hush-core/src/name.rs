@@ -68,6 +68,63 @@ pub fn domain_choices(host: &str) -> Vec<String> {
     suffixes(host).take_while(|s| s.len() >= top.len()).map(str::to_owned).collect()
 }
 
+/// Domains that belong to the same site. Sources: the sites' own
+/// documentation of the domains they serve from (facts, not a copied list).
+pub const SITE_FAMILIES: &[&[&str]] = &[
+    &["youtube.com", "ytimg.com", "googlevideo.com", "ggpht.com", "youtube-nocookie.com", "youtu.be", "youtubei.googleapis.com"],
+    &["google.com", "gstatic.com", "googleapis.com", "googleusercontent.com", "gvt1.com", "gvt2.com", "google.co.uk", "withgoogle.com"],
+    &["facebook.com", "fbcdn.net", "facebook.net", "fb.com", "fbsbx.com", "messenger.com"],
+    &["instagram.com", "cdninstagram.com"],
+    &["whatsapp.com", "whatsapp.net"],
+    &["twitter.com", "x.com", "twimg.com", "t.co"],
+    &[
+        "apple.com",
+        "icloud.com",
+        "icloud-content.com",
+        "apple-cloudkit.com",
+        "mzstatic.com",
+        "cdn-apple.com",
+        "aaplimg.com",
+        "apple-dns.net",
+    ],
+    &[
+        "microsoft.com",
+        "live.com",
+        "microsoftonline.com",
+        "office.com",
+        "office.net",
+        "msftauth.net",
+        "msauth.net",
+        "sharepoint.com",
+        "onedrive.com",
+    ],
+    &["amazon.com", "media-amazon.com", "ssl-images-amazon.com", "amazon.co.uk"],
+    &["netflix.com", "nflxvideo.net", "nflximg.net", "nflxso.net", "nflxext.com"],
+    &["github.com", "githubusercontent.com", "githubassets.com", "github.io"],
+    &["linkedin.com", "licdn.com"],
+    &["reddit.com", "redditmedia.com", "redd.it", "redditstatic.com"],
+    &["wikipedia.org", "wikimedia.org"],
+    &["spotify.com", "scdn.co", "spotifycdn.com"],
+    &["slack.com", "slack-edge.com", "slack-msgs.com"],
+    &["zoom.us", "zoom.com"],
+    &["dropbox.com", "dropboxusercontent.com", "dropboxstatic.com"],
+    &["tiktok.com", "tiktokcdn.com", "tiktokv.com"],
+    &["twitch.tv", "jtvnw.net", "ttvnw.net"],
+    &["discord.com", "discord.gg", "discordapp.com", "discordapp.net"],
+    &["anthropic.com", "claude.ai"],
+];
+
+/// A site's family key: the first domain of its family, or the domain itself.
+pub fn family(host: &str) -> String {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    for fam in SITE_FAMILIES {
+        if fam.iter().any(|d| host == *d || host.ends_with(&format!(".{d}"))) {
+            return fam[0].to_owned();
+        }
+    }
+    registrable_domain(&host)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

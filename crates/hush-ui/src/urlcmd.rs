@@ -23,6 +23,8 @@ pub enum UrlAction {
     Category(String, bool),
     /// Show a page.
     Open(String),
+    /// Lockdown on or off.
+    Lockdown(bool),
 }
 
 fn decode(s: &str) -> String {
@@ -78,6 +80,11 @@ pub fn parse(url: &str) -> Result<UrlAction, String> {
             UrlAction::Category(arg(1).to_owned(), on)
         }
         "open" => UrlAction::Open(arg(1).to_ascii_lowercase()),
+        "lockdown" => UrlAction::Lockdown(match arg(1).to_ascii_lowercase().as_str() {
+            "on" | "" => true,
+            "off" => false,
+            x => return Err(format!("\"{x}\": use on or off")),
+        }),
         other => return Err(format!("unknown action \"{other}\"")),
     })
 }
@@ -96,6 +103,8 @@ mod tests {
         assert_eq!(parse("hush://learn/99999"), Ok(UrlAction::Learn(7 * 24 * 60)), "capped at a week");
         assert_eq!(parse("hush://category/Social%20media/on"), Ok(UrlAction::Category("Social media".into(), true)));
         assert_eq!(parse("hush://open/Network"), Ok(UrlAction::Open("network".into())));
+        assert_eq!(parse("hush://lockdown/off"), Ok(UrlAction::Lockdown(false)));
+        assert_eq!(parse("hush://lockdown"), Ok(UrlAction::Lockdown(true)));
         assert!(parse("hush://mode/maybe").is_err());
         assert!(parse("hush://snooze/soon").is_err());
         assert!(parse("http://mode/alert").is_err());

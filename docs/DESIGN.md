@@ -216,6 +216,22 @@ Decisions made in a temporary mode are logged with their own reason (`Snooze`, `
 
 **Undo** keeps the previous version of each rule touched by the last 50 changes. A daily JSON backup is written to `backups/`, and the newest 14 are kept.
 
+### Watching the Mac
+
+`hush-daemon/src/watch.rs` holds the parsers and detectors. The runtime feeds them command output.
+
+| What | Source | How often |
+|---|---|---|
+| Startup items | launch plists (`plist` crate) and `systemextensionsctl` | Every minute; the baseline is saved in `startup-items.json` |
+| Open ports | `lsof -F` | Every minute |
+| Devices | One-byte UDP probe per address (networks up to /22), then `arp -a` | Every 10 minutes |
+| Sensors | `log stream` of Control Center's sensor indicators | Continuous |
+
+- Incoming flows feed a per-address counter. 30 attempts, or 8 distinct ports, within a minute produce a notice and a 24-hour deny rule.
+- Lockdown, schedules and exhausted budgets are high-priority built-in rules (`guard.rs`).
+- Schedule categories switch the matching blocklists on in the rule set while active.
+- Budgets use `Store::active_minutes`: minutes since local midnight in which the sites moved more than 20 KB.
+
 ### Encryption at rest
 
 The database uses SQLCipher with Apple's CommonCrypto.

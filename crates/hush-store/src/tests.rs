@@ -335,3 +335,52 @@ fn encrypted_databases_migrate_and_need_the_key() {
     assert!(!is_plaintext(&fresh));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn devices_sensors_and_budget_minutes() {
+    let s = Store::open_in_memory().unwrap();
+    let dev = |mac: &str| hush_ipc::Device {
+        network: String::new(),
+        mac: mac.into(),
+        ip: "192.168.1.9".into(),
+        name: None,
+        vendor: Some("Apple".into()),
+        first_seen: 0,
+        last_seen: 0,
+    };
+    assert!(!s.network_known("Home").unwrap());
+    assert_eq!(s.upsert_devices("Home", &[dev("aa:bb"), dev("cc:dd")], 10).unwrap().len(), 2);
+    assert!(s.network_known("Home").unwrap());
+    let new = s.upsert_devices("Home", &[dev("aa:bb"), dev("ee:ff")], 20).unwrap();
+    assert_eq!(new.iter().map(|d| d.mac.as_str()).collect::<Vec<_>>(), vec!["ee:ff"]);
+    let all = s.devices(Some("Home")).unwrap();
+    assert_eq!(all.len(), 3);
+    assert_eq!(all.iter().find(|d| d.mac == "aa:bb").unwrap().first_seen, 10, "first seen kept");
+    assert!(s.devices(Some("Cafe")).unwrap().is_empty());
+
+    s.sensor_started("Microphone", "net.whatsapp.WhatsApp", 1_000).unwrap();
+    let c = conn(1_000, "WhatsApp", "g.whatsapp.net", Verdict::Allowed);
+    let mut app = c.app.clone();
+    app.code_id = Some(hush_core::CodeId { team: Some("57T9237FN3".into()), signing_id: "net.whatsapp.WhatsApp".into() });
+    let a = s.app_id(&app).unwrap();
+    let r = s.remote_id(c.hostname.as_deref(), c.remote_ip, &c.location).unwrap();
+    s.add_traffic(1_030, a, r, TrafficDelta { bytes_in: 0, bytes_out: 5_000, allowed: 1, denied: 0 }).unwrap();
+    s.sensor_stopped("Microphone", "net.whatsapp.WhatsApp", 1_100).unwrap();
+    let log = s.sensor_log(0, 2_000).unwrap();
+    assert_eq!((log[0].end, log[0].bytes_out), (Some(1_100), 5_000));
+
+    let yt = conn(0, "Chrome", "rr1.googlevideo.com", Verdict::Allowed);
+    let ca = s.app_id(&yt.app).unwrap();
+    let cr = s.remote_id(yt.hostname.as_deref(), yt.remote_ip, &yt.location).unwrap();
+    for m in 0..5 {
+        s.add_traffic(
+            3_000 + m * 60,
+            ca,
+            cr,
+            TrafficDelta { bytes_in: if m == 4 { 10 } else { 500_000 }, bytes_out: 0, allowed: 1, denied: 0 },
+        )
+        .unwrap();
+    }
+    assert_eq!(s.active_minutes(2_900, &["googlevideo.com".into()]).unwrap(), 4, "quiet minutes do not count");
+    assert_eq!(s.active_minutes(2_900, &["example.com".into()]).unwrap(), 0);
+}

@@ -190,6 +190,8 @@ fn tray_menu() -> dioxus::desktop::trayicon::menu::Menu {
     let _ = menu.append(&item("snooze:60", "Allow everything for 1 hour"));
     let _ = menu.append(&item("snooze:0", "Resume protection"));
     let _ = menu.append(&item("learn:1440", "Learn for 24 hours"));
+    let _ = menu.append(&item("lockdown:on", "Lock down now"));
+    let _ = menu.append(&item("lockdown:off", "End lockdown"));
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&item("about", "About Hush"));
     let _ = menu.append(&item("quit", "Quit Hush"));
@@ -244,6 +246,8 @@ pub fn use_tray() {
             "mode:deny" => command(Command::Mode(FilterMode::SilentDeny)),
             "mode:allow" => command(Command::Mode(FilterMode::SilentAllow)),
             "quit" => command(Command::Quit),
+            "lockdown:on" => command(Command::Link(crate::urlcmd::UrlAction::Lockdown(true))),
+            "lockdown:off" => command(Command::Link(crate::urlcmd::UrlAction::Lockdown(false))),
             id if id.starts_with("snooze:") => command(Command::Temporary(false, id[7..].parse().unwrap_or(0))),
             id if id.starts_with("learn:") => command(Command::Temporary(true, id[6..].parse().unwrap_or(0))),
             _ => {}

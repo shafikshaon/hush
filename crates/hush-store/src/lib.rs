@@ -92,7 +92,7 @@ pub fn encrypt_in_place(path: &Path, key: &[u8; 32]) -> Result<()> {
 /// Per-app traffic: (app, first seen, bytes in, bytes out, allowed, denied).
 pub type AppTraffic = (AppInfo, UnixTime, u64, u64, u64, u64);
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -123,6 +123,10 @@ CREATE TABLE IF NOT EXISTS traffic_hour(bucket INTEGER, app_id INTEGER, remote_i
     allowed INTEGER, denied INTEGER, PRIMARY KEY(bucket, app_id, remote_id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS traffic_day(bucket INTEGER, app_id INTEGER, remote_id INTEGER, bytes_in INTEGER, bytes_out INTEGER,
     allowed INTEGER, denied INTEGER, PRIMARY KEY(bucket, app_id, remote_id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS device(network TEXT NOT NULL, mac TEXT NOT NULL, ip TEXT NOT NULL, name TEXT, vendor TEXT,
+    first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY(network, mac));
+CREATE TABLE IF NOT EXISTS sensor_use(id INTEGER PRIMARY KEY, sensor TEXT NOT NULL, app TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER);
+CREATE INDEX IF NOT EXISTS sensor_start ON sensor_use(start);
 "#;
 
 /// Retention of traffic statistics per resolution, in seconds.
@@ -559,6 +563,101 @@ impl Store {
             ))
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Records devices seen on `network`; returns those seen for the first time.
+    pub fn upsert_devices(&self, network: &str, seen: &[hush_ipc::Device], now: UnixTime) -> Result<Vec<hush_ipc::Device>> {
+        let mut new = Vec::new();
+        for d in seen {
+            let exists: bool =
+                self.db
+                    .query_row("SELECT COUNT(*) > 0 FROM device WHERE network = ?1 AND mac = ?2", params![network, d.mac], |r| r.get(0))?;
+            self.db.execute(
+                "INSERT INTO device(network, mac, ip, name, vendor, first_seen, last_seen) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?6)
+                 ON CONFLICT(network, mac) DO UPDATE SET ip = excluded.ip, last_seen = excluded.last_seen,
+                 name = COALESCE(excluded.name, device.name), vendor = COALESCE(excluded.vendor, device.vendor)",
+                params![network, d.mac, d.ip, d.name, d.vendor, to_i64(now)],
+            )?;
+            if !exists {
+                new.push(hush_ipc::Device { network: network.to_owned(), first_seen: now, last_seen: now, ..d.clone() });
+            }
+        }
+        Ok(new)
+    }
+
+    /// Whether any device was ever recorded on `network`.
+    pub fn network_known(&self, network: &str) -> Result<bool> {
+        Ok(self.db.query_row("SELECT COUNT(*) > 0 FROM device WHERE network = ?1", params![network], |r| r.get(0))?)
+    }
+
+    /// Devices of a network, most recently seen first.
+    pub fn devices(&self, network: Option<&str>) -> Result<Vec<hush_ipc::Device>> {
+        let mut stmt = self.db.prepare(
+            "SELECT network, mac, ip, name, vendor, first_seen, last_seen FROM device WHERE ?1 IS NULL OR network = ?1 ORDER BY last_seen DESC",
+        )?;
+        let rows = stmt.query_map(params![network], |r| {
+            Ok(hush_ipc::Device {
+                network: r.get(0)?,
+                mac: r.get(1)?,
+                ip: r.get(2)?,
+                name: r.get(3)?,
+                vendor: r.get(4)?,
+                first_seen: to_u64(r.get(5)?),
+                last_seen: to_u64(r.get(6)?),
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// A sensor started being used.
+    pub fn sensor_started(&self, sensor: &str, app: &str, now: UnixTime) -> Result<()> {
+        self.db.execute("INSERT INTO sensor_use(sensor, app, start) VALUES(?1, ?2, ?3)", params![sensor, app, to_i64(now)])?;
+        Ok(())
+    }
+
+    /// A sensor stopped being used (closes the open record).
+    pub fn sensor_stopped(&self, sensor: &str, app: &str, now: UnixTime) -> Result<()> {
+        self.db
+            .execute("UPDATE sensor_use SET end = ?3 WHERE sensor = ?1 AND app = ?2 AND end IS NULL", params![sensor, app, to_i64(now)])?;
+        Ok(())
+    }
+
+    /// Sensor use since `since`, newest first, with what the app sent meanwhile
+    /// (matched by its code signing identifier, which is usually its bundle ID).
+    pub fn sensor_log(&self, since: UnixTime, now: UnixTime) -> Result<Vec<hush_ipc::SensorUse>> {
+        let mut stmt = self.db.prepare(
+            "SELECT s.sensor, s.app, s.start, s.end,
+                    (SELECT COALESCE(SUM(t.bytes_out), 0) FROM traffic_minute t JOIN app a ON a.id = t.app_id
+                     WHERE a.signing_id = s.app AND t.bucket >= s.start / 60 * 60 AND t.bucket <= COALESCE(s.end, ?2))
+             FROM sensor_use s WHERE s.start >= ?1 ORDER BY s.start DESC LIMIT 500",
+        )?;
+        let rows = stmt.query_map(params![to_i64(since), to_i64(now)], |r| {
+            Ok(hush_ipc::SensorUse {
+                sensor: r.get(0)?,
+                app: r.get(1)?,
+                start: to_u64(r.get(2)?),
+                end: r.get::<_, Option<i64>>(3)?.map(to_u64),
+                bytes_out: to_u64(r.get(4)?),
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Minutes since `since` in which any of these sites moved more than 20 KB
+    /// (for time budgets). `domains` match themselves and their subdomains.
+    pub fn active_minutes(&self, since: UnixTime, domains: &[String]) -> Result<u32> {
+        if domains.is_empty() {
+            return Ok(0);
+        }
+        let cond: Vec<String> = (0..domains.len()).map(|i| format!("(r.host = ?{0} OR r.host LIKE '%.' || ?{0})", i + 2)).collect();
+        let sql = format!(
+            "SELECT COUNT(*) FROM (SELECT t.bucket FROM traffic_minute t JOIN remote r ON r.id = t.remote_id
+             WHERE t.bucket >= ?1 AND ({}) GROUP BY t.bucket HAVING SUM(t.bytes_in + t.bytes_out) > 20000)",
+            cond.join(" OR ")
+        );
+        let mut args: Vec<rusqlite::types::Value> = vec![to_i64(since).into()];
+        args.extend(domains.iter().map(|d| rusqlite::types::Value::from(d.clone())));
+        Ok(self.db.query_row(&sql, rusqlite::params_from_iter(args), |r| r.get::<_, i64>(0))?.try_into().unwrap_or(0))
     }
 
     /// DNS names looked up since `since`, by asking app: (app, name, count).

@@ -266,6 +266,7 @@ mod tests {
             block_bypass: true,
             rebinding_protection: true,
             trusted_apps: Vec::new(),
+            block_lookalikes: true,
             primary: Resolver::presets().remove(0),
             fallback: None,
             use_system_when_unavailable: true,

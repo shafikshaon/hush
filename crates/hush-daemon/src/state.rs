@@ -38,6 +38,12 @@ pub enum Effect {
     RefreshGroup(RuleGroupInfo),
     /// Compute the networks of these countries, then call [`Daemon::countries_built`].
     BuildCountries(Vec<String>),
+    /// Scan startup items, then call [`Daemon::startup_scanned`].
+    ScanStartup,
+    /// List programs accepting connections, then call [`Daemon::listening_scanned`].
+    ScanPorts,
+    /// Probe these local networks for devices, then call [`Daemon::devices_scanned`].
+    SweepDevices(Vec<IpNet>),
 }
 
 /// OS facts the daemon needs, injectable for tests.
@@ -130,6 +136,17 @@ pub struct Daemon {
     noticed: HashMap<String, UnixTime>,
     learned: usize,
     browser_visits: HashMap<String, (String, UnixTime)>,
+    startup: Option<Vec<hush_ipc::StartupItem>>,
+    listening: Vec<hush_ipc::ListeningPort>,
+    scans: crate::watch::ScanDetector,
+    sensors_active: std::collections::BTreeSet<(String, String)>,
+    locked_since: Option<UnixTime>,
+    away_summary: Option<hush_ipc::AwaySummary>,
+    devices_gateway: Option<String>,
+    active_schedules: Vec<usize>,
+    budget_exhausted: Vec<usize>,
+    budget_usage: Vec<(String, u32, u32)>,
+    last_scans: (UnixTime, UnixTime, UnixTime),
 }
 
 fn verdict_of(outcome: &FlowOutcome) -> (Verdict, DecidedBy) {
@@ -235,6 +252,9 @@ pub fn builtin_rules(settings: &Settings, kill_switch: bool) -> Vec<Rule> {
     let mut next = crate::guard::ids::TRUSTED_FIRST;
     for app in &settings.dns.trusted_apps {
         for d in &denies {
+            if next < crate::guard::ids::TRUSTED_LAST {
+                break;
+            }
             let mut allow = d.clone();
             allow.id = hush_core::RuleId(next);
             next -= 1;
@@ -272,6 +292,13 @@ pub fn is_mutating(r: &Request) -> bool {
             | Request::ListBackups
             | Request::AppReport(_)
             | Request::BrowserVisits(_)
+            | Request::StartupItems
+            | Request::ListeningPorts
+            | Request::Devices
+            | Request::SensorLog(_)
+            | Request::AppTrackers { .. }
+            | Request::BudgetUsage
+            | Request::AwaySummary
     )
 }
 
@@ -338,6 +365,17 @@ impl Daemon {
             noticed: HashMap::new(),
             learned: 0,
             browser_visits: HashMap::new(),
+            startup: None,
+            listening: Vec::new(),
+            scans: crate::watch::ScanDetector::default(),
+            sensors_active: std::collections::BTreeSet::new(),
+            locked_since: None,
+            away_summary: None,
+            devices_gateway: None,
+            active_schedules: Vec::new(),
+            budget_exhausted: Vec::new(),
+            budget_usage: Vec::new(),
+            last_scans: (0, 0, 0),
         };
         for info in d.lists.clone() {
             if let Some(parsed) = hush_blocklists::load(&d.lists_dir, &info) {
@@ -385,6 +423,10 @@ impl Daemon {
     fn rule_set(&self) -> RuleSet {
         let mut rules: Vec<Rule> = self.rules.iter().map(|r| r.rule.clone()).collect();
         rules.extend(builtin_rules(&self.settings, self.applied.2));
+        rules.extend(crate::guard::lockdown_rules(&self.settings));
+        rules.extend(crate::guard::schedule_rules(&self.settings, &self.active_schedules));
+        rules.extend(crate::guard::budget_rules(&self.settings, &self.budget_exhausted));
+        let scheduled = crate::guard::schedule_categories(&self.settings, &self.active_schedules);
         RuleSet {
             rules,
             rule_groups: self.rule_groups.iter().map(|g| RuleGroup { id: g.id, enabled: g.enabled }).collect(),
@@ -392,7 +434,7 @@ impl Daemon {
             blocklists: self
                 .lists
                 .iter()
-                .filter(|l| l.enabled)
+                .filter(|l| l.enabled || scheduled.contains(&l.category))
                 .map(|l| Blocklist { id: l.id, enabled: true, ..Blocklist::default() })
                 .collect(),
             network: self.network.clone(),
@@ -462,10 +504,24 @@ impl Daemon {
         let (mode, temp) = crate::guard::effective_mode(&self.settings, &sit);
         let kill = crate::guard::kill_switch_active(&self.settings, &sit);
         let before = self.applied;
-        if (mode, temp, kill) == before {
-            return Vec::new();
-        }
         let mut out = Vec::new();
+        // Schedules starting or ending change the built-in rules.
+        let active = crate::guard::active_schedules(&self.settings, now, self.platform.utc_offset);
+        if active != self.active_schedules {
+            let started: Vec<String> = active
+                .iter()
+                .filter(|i| !self.active_schedules.contains(i))
+                .filter_map(|i| self.settings.schedules.get(*i).map(|x| x.name.clone()))
+                .collect();
+            for name in started {
+                out.extend(self.notice_once(&format!("schedule:{name}:{now}"), now, 60, hush_ipc::Notice::ScheduleStarted(name)));
+            }
+            self.active_schedules = active;
+            out.extend(self.publish());
+        }
+        if (mode, temp, kill) == before {
+            return out;
+        }
         // A temporary mode that just ended.
         if let Some(old) = before.1
             && temp != Some(old)
@@ -546,9 +602,26 @@ impl Daemon {
                     tracing::warn!(%e, "dns log write failed");
                 }
                 let mut out = Vec::new();
+                // Lookalike sites are threats, reported as such.
+                let lookalike = match record.blocked.as_deref().and_then(|r| r.strip_prefix("Lookalike of ")) {
+                    Some(brand) => Some((brand.to_owned(), true)),
+                    None if record.blocked.is_none() && !self.settings.dns.block_lookalikes => {
+                        hush_core::lookalike::imitates(&record.name).map(|b| (b.to_owned(), false))
+                    }
+                    None => None,
+                };
+                if let Some((imitates, blocked)) = lookalike {
+                    let name = hush_core::lookalike::display_form(record.name.trim_end_matches('.'));
+                    out.extend(self.notice_once(
+                        &format!("lookalike:{name}"),
+                        now,
+                        3600,
+                        hush_ipc::Notice::Lookalike { name, imitates, app: record.app.clone(), blocked },
+                    ));
+                }
                 // Tell the user about sites blocked for a reason they chose,
                 // not about every ad or tracker (that would be constant).
-                if let Some(reason) = record.blocked.clone()
+                if let Some(reason) = record.blocked.clone().filter(|r| !r.starts_with("Lookalike of "))
                     && !extra::TRACKER_CATEGORIES.contains(&reason.as_str())
                     && !matches!(reason.as_str(), "SafeSearch" | "YouTube Restricted Mode" | "Bypass protection")
                 {
@@ -574,6 +647,7 @@ impl Daemon {
     fn block_reason(&self, raw: &str) -> String {
         match raw.split_once(':') {
             Some(("rule", id)) => format!("Rule {id}"),
+            Some(("lookalike", brand)) => format!("Lookalike of {brand}"),
             Some(("list", id)) => id
                 .parse::<u32>()
                 .ok()
@@ -668,6 +742,9 @@ impl Daemon {
         let flow_id = info.flow_id;
         let app = info.app.identity.clone();
         let helper = info.helper.as_ref().map(|h| h.identity.clone());
+        if event.direction == Direction::Incoming {
+            out.extend(self.incoming_attempt(event.remote_ip, event.local_port, now));
+        }
         if first && event.direction == Direction::Outgoing {
             let server = event.hostname.clone().unwrap_or_else(|| event.remote_ip.to_string());
             out.push(Effect::Event(Event::Notice(Box::new(hush_ipc::Notice::FirstConnection { app: event.app.clone(), server }))));
@@ -1014,6 +1091,12 @@ impl Daemon {
                     network: self.ssid.clone(),
                     untrusted_network: crate::guard::untrusted_network(&self.settings, &sit),
                     vpn: self.network.tunnel.clone(),
+                    lockdown: self.settings.lockdown,
+                    schedules: self
+                        .active_schedules
+                        .iter()
+                        .filter_map(|i| self.settings.schedules.get(*i).map(|s| s.name.clone()))
+                        .collect(),
                 }
             },
             undo: self.undo_label(),
@@ -1071,8 +1154,20 @@ impl Daemon {
             }
             Request::SetLocked(locked) => {
                 self.locked = locked;
-                (Response::Ok, self.refresh_guard(now))
+                let mut out = self.refresh_guard(now);
+                out.extend(self.lock_changed(locked, now));
+                (Response::Ok, out)
             }
+            Request::StartupItems => (Response::StartupItems(self.startup.clone().unwrap_or_default()), Vec::new()),
+            Request::ListeningPorts => (Response::ListeningPorts(self.listening.clone()), Vec::new()),
+            Request::Devices => (Response::Devices(self.device_list()), Vec::new()),
+            Request::SensorLog(since) => match self.store.sensor_log(since, now) {
+                Ok(l) => (Response::SensorLog(l), Vec::new()),
+                Err(e) => Self::store_err(e),
+            },
+            Request::AppTrackers { app, since } => (Response::Names(self.app_trackers(&app, since)), Vec::new()),
+            Request::BudgetUsage => (Response::BudgetUsage(self.budget_usage.clone()), Vec::new()),
+            Request::AwaySummary => (Response::AwaySummary(self.away_summary.clone()), Vec::new()),
             Request::Undo => self.undo(now),
             Request::ListBackups => (Response::Backups(self.list_backups()), Vec::new()),
             Request::RestoreBackup(name) => {
@@ -1660,6 +1755,19 @@ impl Daemon {
         }
         out.extend(self.check_usage(now));
         out.extend(self.daily_backup(now));
+        let (startup, ports, devices) = self.last_scans;
+        if now.saturating_sub(startup) >= 60 {
+            self.last_scans.0 = now;
+            out.push(Effect::ScanStartup);
+        }
+        if now.saturating_sub(ports) >= 60 {
+            self.last_scans.1 = now;
+            out.push(Effect::ScanPorts);
+        }
+        if self.settings.scan_devices && now.saturating_sub(devices) >= 600 {
+            self.last_scans.2 = now;
+            out.push(Effect::SweepDevices(self.network.local_networks.clone()));
+        }
         for l in self.lists.clone() {
             let key = format!("list{}", l.id.0);
             if l.enabled && hush_blocklists::is_due(&l, now) && !self.refreshing.contains(&key) {
@@ -1714,7 +1822,9 @@ impl Daemon {
 }
 
 mod extra;
+mod watched;
 pub use extra::{COUNTRY_CATEGORY, DATA_LIMIT_NOTE, local_midnight};
+pub use watched::SCANNER_NOTE;
 
 #[cfg(test)]
 mod tests;

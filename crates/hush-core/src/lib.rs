@@ -6,6 +6,7 @@
 
 pub mod builtin;
 pub mod engine;
+pub mod lookalike;
 pub mod lsrules;
 pub mod model;
 pub mod name;
@@ -14,6 +15,7 @@ pub mod precedence;
 pub mod product;
 pub mod records;
 pub mod reference;
+pub mod schedule;
 pub mod tidy;
 pub mod time;
 

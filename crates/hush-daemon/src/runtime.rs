@@ -34,6 +34,8 @@ pub struct Config {
     pub download_geo: bool,
     /// Encrypt the database with a key kept in the System keychain.
     pub encrypt_database: bool,
+    /// Watch the system: startup items, open ports, devices, sensors.
+    pub watch_system: bool,
 }
 
 /// Keychain item holding the database key.
@@ -115,6 +117,10 @@ enum CoreMsg {
     GroupDone(RuleGroupId, Result<Option<(String, Option<String>)>, String>),
     Geo(Box<dyn GeoLookup>),
     CountriesDone(Vec<String>, Result<Vec<hush_core::net::IpNet>, String>),
+    StartupDone(Vec<hush_ipc::StartupItem>),
+    PortsDone(Vec<hush_ipc::ListeningPort>),
+    DevicesDone(Option<String>, Vec<hush_ipc::Device>),
+    Sensors(Vec<(String, String)>),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -238,10 +244,15 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
         let events = events.clone();
         let core_tx = core_tx.clone();
         let lists_dir = cfg.data_dir.join("lists");
-        std::thread::Builder::new()
-            .name("hushd-core".into())
-            .spawn(move || core_loop(daemon, core_rx, core_tx, events, handle, lists_dir))?
+        std::thread::Builder::new().name("hushd-core".into()).spawn({
+            let watch = cfg.watch_system;
+            move || core_loop(daemon, core_rx, core_tx, events, handle, lists_dir, watch)
+        })?
     };
+
+    if cfg.watch_system {
+        follow_sensor_log(core_tx.clone());
+    }
 
     let client_listener = bind(&cfg.socket, 0o666)?;
     let ext_listener = bind(&cfg.ext_socket, 0o600)?;
@@ -326,6 +337,7 @@ fn core_loop(
     events: broadcast::Sender<Event>,
     handle: tokio::runtime::Handle,
     lists_dir: PathBuf,
+    watch: bool,
 ) {
     let mut ext: Option<mpsc::UnboundedSender<DaemonToExt>> = None;
     let mut app_clients: isize = 0;
@@ -363,6 +375,13 @@ fn core_loop(
                 Vec::new()
             }
             CoreMsg::CountriesDone(codes, result) => d.countries_built(codes, result, t),
+            CoreMsg::StartupDone(items) => d.startup_scanned(items, t),
+            CoreMsg::PortsDone(ports) => {
+                d.listening_scanned(ports);
+                Vec::new()
+            }
+            CoreMsg::DevicesDone(gateway, devices) => d.devices_scanned(gateway, devices, t),
+            CoreMsg::Sensors(list) => d.sensors_changed(list, t),
             CoreMsg::Shutdown(done) => {
                 d.flush(t);
                 let _ = done.send(());
@@ -388,6 +407,33 @@ fn core_loop(
                         let _ = tx.send(CoreMsg::ListDone(Box::new(info), result));
                     });
                 }
+                Effect::ScanStartup | Effect::ScanPorts | Effect::SweepDevices(_) if !watch => {}
+                Effect::ScanStartup => {
+                    let tx = tx.clone();
+                    handle.spawn_blocking(move || {
+                        let mut items = crate::watch::scan_launch_items(&crate::watch::startup_folders());
+                        if let Some(text) = command_output("/usr/bin/systemextensionsctl", &["list"]) {
+                            items.extend(crate::watch::parse_system_extensions(&text));
+                        }
+                        let _ = tx.send(CoreMsg::StartupDone(items));
+                    });
+                }
+                Effect::ScanPorts => {
+                    let tx = tx.clone();
+                    handle.spawn_blocking(move || {
+                        if let Some(text) = command_output("/usr/sbin/lsof", &["-nP", "-iTCP", "-sTCP:LISTEN", "-iUDP", "-F", "pcLPn"]) {
+                            let _ = tx.send(CoreMsg::PortsDone(crate::watch::parse_lsof(&text)));
+                        }
+                    });
+                }
+                Effect::SweepDevices(nets) => {
+                    let tx = tx.clone();
+                    let data_dir = lists_dir.parent().map(Path::to_path_buf).unwrap_or_default();
+                    handle.spawn_blocking(move || {
+                        let (gateway, devices) = sweep_devices(&nets, &data_dir);
+                        let _ = tx.send(CoreMsg::DevicesDone(gateway, devices));
+                    });
+                }
                 Effect::BuildCountries(codes) => {
                     let tx = tx.clone();
                     let geo = lists_dir.parent().map(geo_path).unwrap_or_default();
@@ -411,6 +457,104 @@ fn core_loop(
             }
         }
     }
+}
+
+/// Output of a command, if it ran.
+fn command_output(cmd: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(cmd).args(args).output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Follows Control Center's record of which apps use the camera, microphone
+/// and screen, for the sensor log.
+fn follow_sensor_log(tx: mpsc::UnboundedSender<CoreMsg>) {
+    std::thread::Builder::new()
+        .name("hushd-sensors".into())
+        .spawn(move || {
+            use std::io::BufRead;
+            loop {
+                let child = std::process::Command::new("/usr/bin/log")
+                    .args([
+                        "stream",
+                        "--style",
+                        "compact",
+                        "--predicate",
+                        "subsystem == \"com.apple.controlcenter\" AND category == \"sensor-indicators\"",
+                    ])
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+                let Ok(mut child) = child else { return };
+                if let Some(out) = child.stdout.take() {
+                    for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                        if let Some(list) = crate::watch::parse_sensors(&line)
+                            && tx.send(CoreMsg::Sensors(list)).is_err()
+                        {
+                            let _ = child.kill();
+                            return;
+                        }
+                    }
+                }
+                let _ = child.wait();
+                std::thread::sleep(Duration::from_secs(30));
+            }
+        })
+        .ok();
+}
+
+/// The IEEE registry of hardware address prefixes, downloaded every few months.
+fn oui_table(data_dir: &Path) -> std::collections::HashMap<String, String> {
+    let path = data_dir.join("oui.csv");
+    let stale = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .map(|t| t.elapsed().unwrap_or_default() > Duration::from_secs(90 * 86_400))
+        .unwrap_or(true);
+    if stale {
+        match hush_blocklists::fetch_bytes("https://standards-oui.ieee.org/oui/oui.csv", 20 << 20) {
+            Ok(bytes) => {
+                let tmp = path.with_extension("tmp");
+                if std::fs::write(&tmp, &bytes).is_ok() {
+                    let _ = std::fs::rename(&tmp, &path);
+                }
+            }
+            Err(e) => tracing::warn!(%e, "hardware maker list download failed"),
+        }
+    }
+    std::fs::read_to_string(&path).map(|t| crate::watch::parse_oui(&t)).unwrap_or_default()
+}
+
+/// Probes the local networks so their devices answer, then reads the ARP
+/// table. A one-byte UDP packet to the discard port of each address is
+/// enough for the Mac to learn the device's hardware address.
+fn sweep_devices(nets: &[hush_core::net::IpNet], data_dir: &Path) -> (Option<String>, Vec<hush_ipc::Device>) {
+    let targets: Vec<std::net::Ipv4Addr> = nets.iter().flat_map(|n| crate::watch::sweep_targets(n, &[])).take(1024).collect();
+    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        for t in &targets {
+            let _ = sock.send_to(&[0], (*t, 9));
+        }
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    let arp = command_output("/usr/sbin/arp", &["-a"]).unwrap_or_default();
+    let entries = crate::watch::parse_arp(&arp);
+    let gateway_ip = command_output("/sbin/route", &["-n", "get", "default"])
+        .and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("gateway:").map(|g| g.trim().to_owned())))
+        .and_then(|g| g.parse::<std::net::IpAddr>().ok());
+    let gateway = gateway_ip.and_then(|g| entries.iter().find(|(ip, _, _)| *ip == g).map(|(_, m, _)| m.clone()));
+    let oui = oui_table(data_dir);
+    let devices = entries
+        .into_iter()
+        .filter(|(ip, _, _)| nets.iter().any(|n| n.contains(*ip)))
+        .map(|(ip, mac, name)| hush_ipc::Device {
+            network: String::new(),
+            vendor: crate::watch::vendor(&oui, &mac),
+            mac,
+            ip: ip.to_string(),
+            name,
+            first_seen: 0,
+            last_seen: 0,
+        })
+        .collect();
+    (gateway, devices)
 }
 
 fn fetch_group(g: &RuleGroupInfo) -> Result<Option<(String, Option<String>)>, String> {

@@ -65,6 +65,19 @@ pub fn weekly_summary(rows: &[AppReportRow]) -> String {
     s
 }
 
+/// A rule that blocks the tracking names an app used, for that app only.
+pub fn tracker_rule(app: &hush_ipc::AppInfo, names: Vec<String>, now: u64) -> hush_core::RuleRecord {
+    use hush_core::{Action, ProcessKey, ProcessMatcher, RemoteMatcher, Rule, RuleMeta, RuleOrigin};
+    let mut rule = Rule::new(0, Action::Deny, RemoteMatcher::Hosts(names));
+    rule.process = ProcessMatcher::Key(match &app.code_id {
+        Some(id) => ProcessKey::Code(id.clone()),
+        None => ProcessKey::Path(app.path.clone().into()),
+    });
+    let mut meta = RuleMeta::new(RuleOrigin::User, now);
+    meta.notes = format!("Trackers of {}", app.name);
+    hush_core::RuleRecord { rule, meta }
+}
+
 /// CSV of a report.
 pub fn csv(rows: &[AppReportRow]) -> String {
     let esc = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
@@ -110,11 +123,15 @@ pub fn Reports() -> Element {
                     Response::DnsStats(d) => Some(*d),
                     _ => None,
                 };
-                (rows, dns, since)
+                let away = match s.call(Request::AwaySummary).await {
+                    Response::AwaySummary(a) => a,
+                    _ => None,
+                };
+                (rows, dns, since, away)
             }
         })
     };
-    let Some((mut rows, dns, since)) = report.read().clone() else {
+    let Some((mut rows, dns, since, away)) = report.read().clone() else {
         return rsx! { h1 { "Privacy Report" } p { class: "muted", "Loading…" } };
     };
     rows.sort_by_key(|r| std::cmp::Reverse(r.bytes_in + r.bytes_out));
@@ -161,12 +178,27 @@ pub fn Reports() -> Element {
             if let Some(d) = &dns { div { class: "grow", div { class: "big", "{d.blocked}" } div { class: "small muted", "lookups blocked" } } }
         }
 
+        if let Some(a) = away.filter(|a| !a.apps.is_empty()) {
+            h2 { "While you were away" }
+            div { class: "card small",
+                div { class: "muted", {format!("Screen locked {} to {} (local time).", super::local_clock(a.from), super::local_clock(a.to))} }
+                table {
+                    thead { tr { th { "App" } th { "Connections" } th { "Sent" } th { "Received" } } }
+                    tbody {
+                        for (name, conns, up, down) in a.apps.clone() {
+                            tr { key: "{name}", td { "{name}" } td { "{conns}" } td { {bytes(up)} } td { {bytes(down)} } }
+                        }
+                    }
+                }
+            }
+        }
+
         h2 { "Tracker score by app" }
         div { class: "card small",
             div { class: "muted", "Share of each app's DNS lookups that went to advertising and tracking names (A: under 2%, F: 20% or more). Apps with fewer than 20 lookups are not scored." }
             if !has_tracker_data { div { class: "status-warn", "No tracker names known yet: download an \"Ads & trackers\" list on the Blocklists page (it does not need to be switched on to score)." } }
             table {
-                thead { tr { th { "Score" } th { "App" } th { "Tracker lookups" } th { "All lookups" } } }
+                thead { tr { th { "Score" } th { "App" } th { "Tracker lookups" } th { "All lookups" } th { "" } } }
                 tbody {
                     for (r, g, share) in scored.into_iter().take(25) {
                         tr { key: "{r.app.path}",
@@ -174,6 +206,18 @@ pub fn Reports() -> Element {
                             td { "{r.app.name}" }
                             td { {format!("{} ({:.1}%)", r.tracker_lookups, share * 100.0)} }
                             td { "{r.lookups}" }
+                            td { button { class: "btn tiny", title: "Blocks the tracking names this app used, for this app only", onclick: { let s = s.clone(); let app = r.app.clone(); move |_| {
+                                let s = s.clone();
+                                let app = app.clone();
+                                spawn(async move {
+                                    let since = super::now().saturating_sub(30 * 86_400);
+                                    let Response::Names(names) = s.call(Request::AppTrackers { app: app.name.clone(), since }).await else { return };
+                                    if names.is_empty() { menu.toast("No tracking names found for this app"); return; }
+                                    let n = names.len();
+                                    let rec = tracker_rule(&app, names, super::now());
+                                    menu.call(&s, Request::PutRule(Box::new(rec)), format!("Blocked {n} tracking names for {}", app.name));
+                                });
+                            } }, "Block trackers" } }
                         }
                     }
                 }
