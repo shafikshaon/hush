@@ -112,7 +112,7 @@ pub fn Blocklists() -> Element {
                     id: ListId(0), name: name(), description: String::new(), url: (!u.is_empty()).then_some(u.clone()), format: format(),
                     interval: if u.is_empty() { UpdateInterval::Manual } else { interval() }, enabled: true,
                     license: if u.is_empty() { "Your own list".into() } else { "Check the publisher's terms".into() },
-                    etag: None, last_modified: None, last_update: None, entries: 0, error: None,
+                    etag: None, last_modified: None, last_update: None, entries: 0, error: None, category: "Custom".into(),
                 }));
                 name.set(String::new());
                 url.set(String::new());

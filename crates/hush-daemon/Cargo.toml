@@ -20,6 +20,7 @@ clap = { version = "4.6.10", features = ["derive"] }
 flate2 = "1.1.11"
 hush-blocklists = { path = "../hush-blocklists" }
 hush-core = { path = "../hush-core" }
+hush-dns = { path = "../hush-dns" }
 hush-geoip = { path = "../hush-geoip" }
 hush-ipc = { path = "../hush-ipc" }
 hush-platform-macos = { path = "../hush-platform-macos" }

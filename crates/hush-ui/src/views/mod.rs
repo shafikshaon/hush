@@ -13,7 +13,7 @@ mod dns;
 mod live;
 pub mod monitor;
 mod profiles;
-mod rules;
+pub(crate) mod rules;
 mod settings;
 #[cfg(target_os = "macos")]
 mod setup_page;
@@ -98,6 +98,29 @@ fn use_background() {
             }
         });
     }
+    // Keep the system DNS proxy in line with the DNS protection settings,
+    // whichever way they were changed (this app, the CLI, a restored backup).
+    #[cfg(target_os = "macos")]
+    {
+        let s = s.clone();
+        use_future(move || {
+            let s = s.clone();
+            async move {
+                let mut last: Option<bool> = None;
+                loop {
+                    if let hush_ipc::Response::Settings(st) = s.call(hush_ipc::Request::GetSettings).await {
+                        let want = st.dns.needs_proxy();
+                        if last != Some(want) {
+                            let (tx, _rx) = std::sync::mpsc::channel();
+                            crate::setup::set_dns_proxy_enabled(want, tx);
+                            last = Some(want);
+                        }
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                }
+            }
+        });
+    }
     // Network changes, for automatic profile switching.
     {
         let s = s.clone();
@@ -165,7 +188,7 @@ fn App() -> Element {
                 {nav(Page::Alerts, "Alerts & Review", pending)}
                 {nav(Page::Rules, "Rules", 0)}
                 {nav(Page::Blocklists, "Blocklists", 0)}
-                {nav(Page::Dns, "DNS", 0)}
+                {nav(Page::Dns, "DNS Protection", 0)}
                 {nav(Page::Profiles, "Profiles", 0)}
                 {nav(Page::Settings, "Settings", 0)}
                 {nav(Page::Setup, "Setup", usize::from(setup_needed))}

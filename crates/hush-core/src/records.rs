@@ -214,6 +214,9 @@ pub struct BlocklistInfo {
     pub entries: u64,
     /// Last error, if the last refresh failed.
     pub error: Option<String>,
+    /// Category shown in the DNS protection page, e.g. "Adult".
+    #[serde(default)]
+    pub category: String,
 }
 
 /// What switches a profile on automatically.
@@ -372,11 +375,39 @@ impl Resolver {
     }
 }
 
-/// Encrypted DNS settings.
+/// YouTube Restricted Mode enforced through DNS.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum YoutubeMode {
+    /// Not enforced.
+    #[default]
+    Off,
+    /// `restrictmoderate.youtube.com`.
+    Moderate,
+    /// `restrict.youtube.com`.
+    Strict,
+}
+
+/// DNS protection settings: encryption plus filtering policies.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DnsSettings {
-    /// Off by default (ADR 008).
+    /// Encrypt lookups to the chosen resolver. Off by default (ADR 008).
     pub enabled: bool,
+    /// Apply rules and blocklists to DNS lookups (blocked names answer 0.0.0.0 / ::).
+    #[serde(default)]
+    pub filtering: bool,
+    /// Force SafeSearch on Google and Bing.
+    #[serde(default)]
+    pub safe_search: bool,
+    /// Force YouTube Restricted Mode.
+    #[serde(default)]
+    pub youtube: YoutubeMode,
+    /// Stop apps from using their own resolvers (DoH/DoT/DoQ, iCloud Private
+    /// Relay, Firefox's automatic DoH).
+    #[serde(default)]
+    pub block_bypass: bool,
+    /// Drop answers that point public names at private addresses.
+    #[serde(default)]
+    pub rebinding_protection: bool,
     /// Primary resolver.
     pub primary: Resolver,
     /// Used when the primary fails.
@@ -410,6 +441,18 @@ pub struct Settings {
     pub approve_subscription_allows: bool,
 }
 
+impl DnsSettings {
+    /// Whether the system DNS proxy is needed at all.
+    pub fn needs_proxy(&self) -> bool {
+        self.enabled
+            || self.filtering
+            || self.safe_search
+            || self.youtube != YoutubeMode::Off
+            || self.block_bypass
+            || self.rebinding_protection
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         let primary = Resolver::presets().into_iter().next().unwrap_or(Resolver {
@@ -429,7 +472,17 @@ impl Default for Settings {
             traffic_retention_months: 12,
             sounds: true,
             deny_tone: None,
-            dns: DnsSettings { enabled: false, primary, fallback: None, use_system_when_unavailable: true },
+            dns: DnsSettings {
+                enabled: false,
+                filtering: false,
+                safe_search: false,
+                youtube: YoutubeMode::Off,
+                block_bypass: false,
+                rebinding_protection: false,
+                primary,
+                fallback: None,
+                use_system_when_unavailable: true,
+            },
             approve_subscription_allows: true,
         }
     }

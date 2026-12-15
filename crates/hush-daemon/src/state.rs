@@ -151,6 +151,24 @@ fn alert_key(e: &ConnectionEvent, app: &ProcessIdentity) -> String {
     format!("{who}|{remote}|{port}|{}|{:?}", e.protocol, e.direction)
 }
 
+/// Rule IDs at or above this are built in (not stored, not editable).
+pub const BUILTIN_RULE_IDS: u64 = u64::MAX - 100;
+
+/// While bypass protection is on: no app may reach DNS over TLS or QUIC
+/// (port 853) or public resolvers over HTTPS. A more specific allow rule for
+/// one app still wins (for example a VPN client that needs its own resolver).
+pub fn bypass_rules(dns: &hush_core::DnsSettings) -> Vec<Rule> {
+    if !dns.block_bypass {
+        return Vec::new();
+    }
+    let resolvers: Vec<IpNet> = hush_dns::policy::PUBLIC_RESOLVERS.iter().filter_map(|a| a.parse().ok()).collect();
+    let mut dot = Rule::new(u64::MAX, Action::Deny, RemoteMatcher::Any);
+    dot.ports = PortRange::single(853);
+    let mut doh = Rule::new(u64::MAX - 1, Action::Deny, RemoteMatcher::Addresses(resolvers));
+    doh.ports = PortRange::single(443);
+    vec![dot, doh]
+}
+
 /// Whether a request changes state (and so needs admin rights).
 pub fn is_mutating(r: &Request) -> bool {
     !matches!(
@@ -173,6 +191,7 @@ pub fn is_mutating(r: &Request) -> bool {
             | Request::ExportRules(_)
             | Request::Backup
             | Request::Explain(_)
+            | Request::DnsStats(_)
     )
 }
 
@@ -181,9 +200,17 @@ impl Daemon {
     pub fn new(store: Store, lists_dir: PathBuf, geo: Box<dyn GeoLookup>, platform: Platform, now: UnixTime) -> Result<Self, String> {
         let e = |x: hush_store::StoreError| x.to_string();
         hush_store::ensure_builtin_groups(&store).map_err(e)?;
-        if store.blocklists().map_err(e)?.is_empty() {
-            for mut l in hush_blocklists::catalog() {
-                store.put_blocklist(&mut l).map_err(e)?;
+        // Add catalog lists this install does not have yet, and fill in categories.
+        let existing = store.blocklists().map_err(e)?;
+        for mut l in hush_blocklists::catalog() {
+            match existing.iter().find(|x| x.url.is_some() && x.url == l.url) {
+                None => store.put_blocklist(&mut l).map_err(e)?,
+                Some(x) if x.category.is_empty() => {
+                    let mut x = x.clone();
+                    x.category = l.category.clone();
+                    store.put_blocklist(&mut x).map_err(e)?;
+                }
+                Some(_) => {}
             }
         }
         store.close_all_connections().map_err(e)?;
@@ -262,8 +289,10 @@ impl Daemon {
 
     /// The rule set the extension enforces. Blocklists carry no entries.
     fn rule_set(&self) -> RuleSet {
+        let mut rules: Vec<Rule> = self.rules.iter().map(|r| r.rule.clone()).collect();
+        rules.extend(bypass_rules(&self.settings.dns));
         RuleSet {
-            rules: self.rules.iter().map(|r| r.rule.clone()).collect(),
+            rules,
             rule_groups: self.rule_groups.iter().map(|g| RuleGroup { id: g.id, enabled: g.enabled }).collect(),
             app_groups: self.app_groups.iter().map(|g| g.group.clone()).collect(),
             blocklists: self
@@ -374,7 +403,8 @@ impl Daemon {
                 out.extend(self.detach_flow_from_alerts(flow_id));
                 out
             }
-            ExtToDaemon::Dns(record) => {
+            ExtToDaemon::Dns(mut record) => {
+                record.blocked = record.blocked.map(|b| self.block_reason(&b));
                 if let Err(e) = self.store.insert_dns(&record) {
                     tracing::warn!(%e, "dns log write failed");
                 }
@@ -384,6 +414,20 @@ impl Daemon {
                 self.resolver_metrics = m;
                 Vec::new()
             }
+        }
+    }
+
+    /// Turns "rule:12" / "list:3" from the extension into words for the DNS log.
+    fn block_reason(&self, raw: &str) -> String {
+        match raw.split_once(':') {
+            Some(("rule", id)) => format!("Rule {id}"),
+            Some(("list", id)) => id
+                .parse::<u32>()
+                .ok()
+                .and_then(|id| self.lists.iter().find(|l| l.id.0 == id))
+                .map(|l| if l.category.is_empty() { l.name.clone() } else { l.category.clone() })
+                .unwrap_or_else(|| "Blocklist".into()),
+            _ => raw.to_owned(),
         }
     }
 
@@ -1031,6 +1075,18 @@ impl Daemon {
             Request::ClearHistory => {
                 tryr!(self.store.clear_history());
                 (Response::Ok, Vec::new())
+            }
+            Request::DnsStats(since) => (Response::DnsStats(Box::new(tryr!(self.store.dns_stats(since)))), Vec::new()),
+            Request::DismissAlerts(ids) => {
+                let mut out = Vec::new();
+                for id in ids {
+                    // Alerts holding a connection need an answer, not a dismissal.
+                    if self.alerts.get(&id).is_some_and(|a| !a.alert.pending) {
+                        self.alerts.remove(&id);
+                        out.push(Effect::Event(Event::AlertClosed(id)));
+                    }
+                }
+                (Response::Ok, out)
             }
             // The research assistant is deferred: only the interface exists (hush-plugin-api).
             Request::Explain(_) => (Response::Error("no research assistant is installed".into()), Vec::new()),

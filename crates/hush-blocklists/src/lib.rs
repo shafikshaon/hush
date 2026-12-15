@@ -316,7 +316,8 @@ pub fn is_due(info: &BlocklistInfo, now: u64) -> bool {
 
 /// The curated catalog. Licenses are recorded in `docs/THIRD_PARTY.md`.
 pub fn catalog() -> Vec<BlocklistInfo> {
-    let entry = |name: &str, description: &str, url: &str, format, enabled, license: &str| BlocklistInfo {
+    let entry = |category: &str, name: &str, description: &str, url: &str, format, enabled, license: &str| BlocklistInfo {
+        category: category.into(),
         id: ListId(0),
         name: name.into(),
         description: description.into(),
@@ -333,6 +334,7 @@ pub fn catalog() -> Vec<BlocklistInfo> {
     };
     vec![
         entry(
+            "Malware",
             "Spamhaus DROP (IPv4)",
             "Networks run by criminal operations: malware, botnet controllers, hijacked ranges.",
             "https://www.spamhaus.org/drop/drop_v4.json",
@@ -341,6 +343,7 @@ pub fn catalog() -> Vec<BlocklistInfo> {
             "Free of charge under the Spamhaus DROP terms (https://www.spamhaus.org/drop/terms/)",
         ),
         entry(
+            "Malware",
             "Spamhaus DROP (IPv6)",
             "IPv6 networks run by criminal operations.",
             "https://www.spamhaus.org/drop/drop_v6.json",
@@ -349,6 +352,7 @@ pub fn catalog() -> Vec<BlocklistInfo> {
             "Free of charge under the Spamhaus DROP terms (https://www.spamhaus.org/drop/terms/)",
         ),
         entry(
+            "Ads & malware",
             "StevenBlack Unified hosts",
             "Advertising and malware hosts merged from several sources. May break some sites.",
             "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
@@ -357,6 +361,7 @@ pub fn catalog() -> Vec<BlocklistInfo> {
             "MIT (https://github.com/StevenBlack/hosts)",
         ),
         entry(
+            "Ads & trackers",
             "AdGuard DNS filter",
             "Advertising, tracking and analytics domains, as used by AdGuard DNS.",
             "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
@@ -365,6 +370,7 @@ pub fn catalog() -> Vec<BlocklistInfo> {
             "GPL-3.0 (https://github.com/AdguardTeam/AdGuardSDNSFilter)",
         ),
         entry(
+            "Adult",
             "StevenBlack adult content",
             "Pornography sites. Blocks whole domains for every app.",
             "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts",
@@ -373,6 +379,25 @@ pub fn catalog() -> Vec<BlocklistInfo> {
             "MIT (https://github.com/StevenBlack/hosts)",
         ),
         entry(
+            "Gambling",
+            "StevenBlack gambling",
+            "Gambling sites.",
+            "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts",
+            ListFormat::Hosts,
+            false,
+            "MIT (https://github.com/StevenBlack/hosts)",
+        ),
+        entry(
+            "Social media",
+            "StevenBlack social media",
+            "Social networks (Facebook, Instagram, TikTok, X and others).",
+            "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/social-only/hosts",
+            ListFormat::Hosts,
+            false,
+            "MIT (https://github.com/StevenBlack/hosts)",
+        ),
+        entry(
+            "Phishing",
             "Phishing Army",
             "Phishing domains aggregated from community sources.",
             "https://phishing.army/download/phishing_army_blocklist.txt",

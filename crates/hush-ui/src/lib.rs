@@ -5,6 +5,7 @@ pub mod prefs;
 pub mod search;
 #[cfg(target_os = "macos")]
 pub mod setup;
+pub mod sites;
 pub mod store;
 pub mod tones;
 mod views;

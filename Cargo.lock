@@ -2326,6 +2326,7 @@ dependencies = [
  "flate2",
  "hush-blocklists",
  "hush-core",
+ "hush-dns",
  "hush-geoip",
  "hush-ipc",
  "hush-platform-macos",

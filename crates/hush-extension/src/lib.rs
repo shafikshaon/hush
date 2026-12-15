@@ -68,7 +68,7 @@ impl Ext {
     /// Rebuilds the DNS engine from the latest settings.
     fn rebuild_dns(&self) {
         let settings = self.dp.lock().ok().and_then(|dp| dp.dns_settings().cloned());
-        let engine = settings.filter(|s| s.enabled).map(|s| {
+        let engine = settings.filter(hush_core::DnsSettings::needs_proxy).map(|s| {
             let mut e = hush_dns::DnsEngine::new(s);
             if let Ok(split) = self.split.lock() {
                 e.set_split(split.clone());
@@ -429,6 +429,7 @@ pub unsafe extern "C" fn hush_ext_inbound_dns(_flow_id: u64, data: *const u8, le
                 answers: a.addresses.iter().map(|x| x.0).collect(),
                 resolver: "System".into(),
                 millis: 0,
+                blocked: None,
             }));
         }
     });
@@ -497,14 +498,33 @@ pub unsafe extern "C" fn hush_ext_dns_query(
         return;
     };
     let original = dest.and_then(|h| h.parse::<IpAddr>().ok()).map(|ip| SocketAddr::new(ip, if dest_port == 0 { 53 } else { dest_port }));
-    let app = guarded(None, || ext.identity(&token)).map(|p| p.identity.path.rsplit('/').next().unwrap_or("").to_owned());
+    let identity = guarded(None, || ext.identity(&token));
+    let app = identity.as_ref().map(|p| p.identity.path.rsplit('/').next().unwrap_or("").to_owned());
     let engine = ext.dns.read().ok().and_then(|d| d.clone());
+    // Rules and blocklists apply to lookups when DNS filtering is on.
+    let rule_block = match (&engine, hush_dns::qname(&q)) {
+        (Some(e), Some(name)) if e.settings().filtering => {
+            let who = identity.map(|p| p.identity).unwrap_or(hush_core::ProcessIdentity {
+                path: "".into(),
+                code_id: None,
+                uid: 0,
+                is_system: true,
+            });
+            ext.dp.lock().ok().and_then(|dp| dp.dns_block(&who, &name, now()))
+        }
+        _ => None,
+    };
     ext.runtime.spawn(async move {
         let result = match &engine {
-            Some(e) => e.resolve(&q, original).await,
+            Some(e) => e.answer(&q, original, rule_block).await,
             // Encrypted DNS is off (or not configured yet): pass the query through unchanged.
             None => match original {
-                Some(o) => hush_dns::plain_udp(&q, o).await.map(|a| hush_dns::Answered { answer: a, via: "Network".into(), millis: 0 }),
+                Some(o) => hush_dns::plain_udp(&q, o).await.map(|a| hush_dns::Answered {
+                    answer: a,
+                    via: "Network".into(),
+                    millis: 0,
+                    blocked: None,
+                }),
                 None => Err(hush_dns::DnsError::Exhausted),
             },
         };
@@ -524,6 +544,7 @@ pub unsafe extern "C" fn hush_ext_dns_query(
                         answers: p.addresses.iter().map(|x| x.0).collect(),
                         resolver: a.via,
                         millis: a.millis,
+                        blocked: a.blocked,
                     }));
                 }
             }

@@ -40,6 +40,38 @@ fn servfail_keeps_id_and_question() {
     assert_eq!(qname(&q).as_deref(), Some("example.com"));
 }
 
+fn base() -> DnsSettings {
+    hush_core::Settings::default().dns
+}
+
+#[tokio::test]
+async fn policies_answer_without_the_network() {
+    let mut s = base();
+    s.block_bypass = true;
+    let e = DnsEngine::new(s);
+    let a = e.answer(&query("ads.test"), None, Some("Adult".into())).await.unwrap();
+    assert_eq!((a.via.as_str(), a.blocked.as_deref(), id_of(&a.answer)), ("Hush", Some("Adult"), 0x4242));
+    let nx = e.answer(&query("use-application-dns.net"), None, None).await.unwrap();
+    assert_eq!(nx.blocked.as_deref(), Some("Bypass protection"));
+    assert_eq!(nx.answer[3] & 0x0f, 3, "NXDOMAIN");
+}
+
+/// SafeSearch rewrite end to end over real DNS. `--ignored`.
+#[tokio::test]
+#[ignore = "needs network"]
+async fn safe_search_rewrites_google() {
+    let mut s = base();
+    s.enabled = true;
+    s.safe_search = true;
+    s.primary = preset("Quad9 (DoH)");
+    let e = DnsEngine::new(s);
+    let a = e.answer(&query("www.google.com"), None, None).await.unwrap();
+    assert_eq!(a.blocked.as_deref(), Some("SafeSearch"));
+    let m = hickory_proto::op::Message::from_vec(&a.answer).unwrap();
+    assert!(matches!(&m.answers[0].data, hickory_proto::rr::RData::CNAME(c) if c.0.to_ascii() == "forcesafesearch.google.com."));
+    assert!(m.answers.iter().any(|r| matches!(r.data, hickory_proto::rr::RData::A(_))), "target resolved");
+}
+
 fn preset(name: &str) -> Resolver {
     Resolver::presets().into_iter().find(|r| r.name == name).unwrap()
 }
@@ -74,8 +106,13 @@ async fn resolves_over_doh_dot_and_doq() {
 async fn falls_back() {
     let mut dead = preset("Quad9 (DoT)");
     dead.addresses = vec!["192.0.2.1".parse().unwrap()]; // TEST-NET, never answers
-    let settings =
-        DnsSettings { enabled: true, primary: dead, fallback: Some(preset("Cloudflare (DoH)")), use_system_when_unavailable: false };
+    let settings = DnsSettings {
+        enabled: true,
+        primary: dead,
+        fallback: Some(preset("Cloudflare (DoH)")),
+        use_system_when_unavailable: false,
+        ..base()
+    };
     let engine = DnsEngine::new(settings);
     let a = engine.resolve(&query("example.com"), None).await.unwrap();
     assert_eq!(a.via, "Cloudflare (DoH)");

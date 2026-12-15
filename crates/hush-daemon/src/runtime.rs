@@ -357,7 +357,7 @@ async fn serve_client(
             let raw = read_raw(&mut r).await?;
             let frame: RequestFrame = hush_ipc::codec::decode(&raw)?;
             let Some(req) = frame.request() else {
-                out_tx.send(ServerFrame::Response { id: frame.id, body: Response::Unsupported }).await.ok();
+                out_tx.send(ServerFrame::Response { id: frame.id, body: Box::new(Response::Unsupported) }).await.ok();
                 continue;
             };
             if matches!(req, Request::Subscribe) && !subscribed {
@@ -383,7 +383,7 @@ async fn serve_client(
             let (reply_tx, reply_rx) = oneshot::channel();
             core.send(CoreMsg::Request { req, admin, reply: reply_tx }).map_err(|_| anyhow::anyhow!("daemon stopping"))?;
             let body = reply_rx.await.unwrap_or(Response::Error("daemon stopping".into()));
-            out_tx.send(ServerFrame::Response { id: frame.id, body }).await.map_err(|_| anyhow::anyhow!("client gone"))?;
+            out_tx.send(ServerFrame::Response { id: frame.id, body: Box::new(body) }).await.map_err(|_| anyhow::anyhow!("client gone"))?;
         }
         #[allow(unreachable_code)]
         Ok::<(), anyhow::Error>(())

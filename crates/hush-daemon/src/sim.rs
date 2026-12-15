@@ -161,6 +161,7 @@ pub async fn run(ext_socket: &Path, interval: Duration) -> anyhow::Result<()> {
                     answers: a.addresses.iter().map(|x| x.0).collect(),
                     resolver: "Simulated".into(),
                     millis: (rng.next() % 40) as u32 + 5,
+                    blocked: None,
                 }));
             }
         }

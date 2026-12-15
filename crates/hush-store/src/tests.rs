@@ -143,6 +143,7 @@ fn retention_and_clear() {
         answers: vec![],
         resolver: "x".into(),
         millis: 3,
+        blocked: None,
     })
     .unwrap();
     s.apply_retention(40 * 86_400 + 1, &Settings::default()).unwrap();
@@ -166,6 +167,7 @@ fn dns_search() {
             answers: vec!["1.2.3.4".parse().unwrap()],
             resolver: "Quad9".into(),
             millis: 12,
+            blocked: None,
         })
         .unwrap();
     }
@@ -199,5 +201,70 @@ fn reopening_a_file_keeps_data() {
             .unwrap();
     }
     assert_eq!(Store::open(&path).unwrap().rules().unwrap().len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn dns_stats_and_blocked_filter() {
+    let s = Store::open_in_memory().unwrap();
+    for (ts, name, app, blocked) in [
+        (10, "ads.test", "Safari", Some("Ads & trackers")),
+        (11, "ads.test", "Safari", Some("Ads & trackers")),
+        (12, "ok.test", "Mail", None),
+        (13, "adult.test", "Safari", Some("Adult")),
+    ] {
+        s.insert_dns(&DnsRecord {
+            ts,
+            app: Some(app.into()),
+            name: name.into(),
+            qtype: "A".into(),
+            rcode: "NOERROR".into(),
+            answers: vec![],
+            resolver: "x".into(),
+            millis: 1,
+            blocked: blocked.map(str::to_owned),
+        })
+        .unwrap();
+    }
+    let st = s.dns_stats(0).unwrap();
+    assert_eq!((st.total, st.blocked), (4, 3));
+    assert_eq!(st.by_reason[0], ("Ads & trackers".to_owned(), 2));
+    assert_eq!(st.top_blocked[0], ("ads.test".to_owned(), 2));
+    assert_eq!(st.top_apps[0], ("Safari".to_owned(), 3));
+    assert_eq!(s.dns(&DnsQuery { blocked_only: true, ..DnsQuery::default() }).unwrap().len(), 3);
+    assert_eq!(s.dns_stats(13).unwrap().total, 1);
+}
+
+#[test]
+fn migrates_version_1_databases() {
+    let dir = std::env::temp_dir().join(format!("hush-migrate-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("db.sqlite");
+    {
+        // A version 1 database: the DNS table without the `blocked` column.
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE dns_lookup(id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, app TEXT, name TEXT NOT NULL, qtype TEXT NOT NULL, rcode TEXT NOT NULL, answers TEXT NOT NULL, resolver TEXT NOT NULL, millis INTEGER NOT NULL); PRAGMA user_version = 1;").unwrap();
+        db.execute(
+            "INSERT INTO dns_lookup(ts, name, qtype, rcode, answers, resolver, millis) VALUES(1, 'old.test', 'A', 'NOERROR', '[]', 'x', 1)",
+            [],
+        )
+        .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    let rows = s.dns(&DnsQuery::default()).unwrap();
+    assert_eq!((rows[0].name.as_str(), rows[0].blocked.as_deref()), ("old.test", None));
+    s.insert_dns(&DnsRecord {
+        ts: 2,
+        app: None,
+        name: "new.test".into(),
+        qtype: "A".into(),
+        rcode: "NOERROR".into(),
+        answers: vec![],
+        resolver: "x".into(),
+        millis: 1,
+        blocked: Some("Adult".into()),
+    })
+    .unwrap();
+    assert_eq!(s.dns_stats(0).unwrap().blocked, 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }

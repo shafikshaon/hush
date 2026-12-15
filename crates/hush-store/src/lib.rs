@@ -34,7 +34,7 @@ pub enum StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS connection(
 CREATE INDEX IF NOT EXISTS connection_ts ON connection(ts);
 CREATE TABLE IF NOT EXISTS dns_lookup(
     id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, app TEXT, name TEXT NOT NULL, qtype TEXT NOT NULL, rcode TEXT NOT NULL,
-    answers TEXT NOT NULL, resolver TEXT NOT NULL, millis INTEGER NOT NULL);
+    answers TEXT NOT NULL, resolver TEXT NOT NULL, millis INTEGER NOT NULL, blocked TEXT);
 CREATE INDEX IF NOT EXISTS dns_ts ON dns_lookup(ts);
 CREATE TABLE IF NOT EXISTS traffic_minute(bucket INTEGER, app_id INTEGER, remote_id INTEGER, bytes_in INTEGER, bytes_out INTEGER,
     allowed INTEGER, denied INTEGER, PRIMARY KEY(bucket, app_id, remote_id)) WITHOUT ROWID;
@@ -182,6 +182,10 @@ impl Store {
             return Err(StoreError::TooNew(version));
         }
         db.execute_batch(SCHEMA)?;
+        // Version 2: why a DNS lookup was blocked.
+        if version == 1 {
+            db.execute_batch("ALTER TABLE dns_lookup ADD COLUMN blocked TEXT")?;
+        }
         db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(Store { db })
     }
@@ -700,8 +704,8 @@ impl Store {
     /// Logs a DNS lookup.
     pub fn insert_dns(&self, d: &DnsRecord) -> Result<()> {
         self.db.execute(
-            "INSERT INTO dns_lookup(ts, app, name, qtype, rcode, answers, resolver, millis) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-            params![to_i64(d.ts), d.app, d.name, d.qtype, d.rcode, serde_json::to_string(&d.answers)?, d.resolver, d.millis],
+            "INSERT INTO dns_lookup(ts, app, name, qtype, rcode, answers, resolver, millis, blocked) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![to_i64(d.ts), d.app, d.name, d.qtype, d.rcode, serde_json::to_string(&d.answers)?, d.resolver, d.millis, d.blocked],
         )?;
         Ok(())
     }
@@ -710,18 +714,67 @@ impl Store {
     pub fn dns(&self, q: &DnsQuery) -> Result<Vec<DnsRecord>> {
         let limit = if q.limit == 0 { 1000 } else { q.limit.min(100_000) };
         let mut stmt = self.db.prepare(&format!(
-            "SELECT ts, app, name, qtype, rcode, answers, resolver, millis FROM dns_lookup
-             WHERE ts >= ?1 AND (?2 IS NULL OR name LIKE ?2 ESCAPE '\\' OR app LIKE ?2 ESCAPE '\\') ORDER BY ts DESC, id DESC LIMIT {limit}"
+            "SELECT ts, app, name, qtype, rcode, answers, resolver, millis, blocked FROM dns_lookup
+             WHERE ts >= ?1 AND (?2 IS NULL OR name LIKE ?2 ESCAPE '\\' OR app LIKE ?2 ESCAPE '\\') AND (?3 = 0 OR blocked IS NOT NULL)
+             ORDER BY ts DESC, id DESC LIMIT {limit}"
         ))?;
-        let rows = stmt.query_map(params![to_i64(q.since.unwrap_or(0)), q.search.as_deref().map(like)], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get::<_, String>(5)?, r.get(6)?, r.get(7)?))
+        let rows = stmt.query_map(params![to_i64(q.since.unwrap_or(0)), q.search.as_deref().map(like), q.blocked_only], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get::<_, String>(5)?,
+                r.get(6)?,
+                r.get(7)?,
+                r.get::<_, Option<String>>(8)?,
+            ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (ts, app, name, qtype, rcode, answers, resolver, millis) = row?;
-            out.push(DnsRecord { ts: to_u64(ts), app, name, qtype, rcode, answers: serde_json::from_str(&answers)?, resolver, millis });
+            let (ts, app, name, qtype, rcode, answers, resolver, millis, blocked) = row?;
+            out.push(DnsRecord {
+                ts: to_u64(ts),
+                app,
+                name,
+                qtype,
+                rcode,
+                answers: serde_json::from_str(&answers)?,
+                resolver,
+                millis,
+                blocked,
+            });
         }
         Ok(out)
+    }
+
+    /// DNS protection statistics since `since`.
+    pub fn dns_stats(&self, since: UnixTime) -> Result<hush_ipc::DnsStats> {
+        let since = to_i64(since);
+        let (total, blocked): (i64, i64) =
+            self.db.query_row("SELECT COUNT(*), COUNT(blocked) FROM dns_lookup WHERE ts >= ?1", params![since], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        let top = |sql: &str| -> Result<Vec<(String, u64)>> {
+            let mut stmt = self.db.prepare(sql)?;
+            let rows = stmt.query_map(params![since], |r| {
+                Ok((r.get::<_, Option<String>>(0)?.unwrap_or_else(|| "system".into()), to_u64(r.get(1)?)))
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        };
+        Ok(hush_ipc::DnsStats {
+            total: to_u64(total),
+            blocked: to_u64(blocked),
+            by_reason: top(
+                "SELECT blocked, COUNT(*) c FROM dns_lookup WHERE ts >= ?1 AND blocked IS NOT NULL GROUP BY blocked ORDER BY c DESC LIMIT 20",
+            )?,
+            top_blocked: top(
+                "SELECT name, COUNT(*) c FROM dns_lookup WHERE ts >= ?1 AND blocked IS NOT NULL GROUP BY name ORDER BY c DESC LIMIT 15",
+            )?,
+            top_names: top("SELECT name, COUNT(*) c FROM dns_lookup WHERE ts >= ?1 GROUP BY name ORDER BY c DESC LIMIT 15")?,
+            top_apps: top("SELECT app, COUNT(*) c FROM dns_lookup WHERE ts >= ?1 GROUP BY app ORDER BY c DESC LIMIT 10")?,
+        })
     }
 }
 

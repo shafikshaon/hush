@@ -347,6 +347,7 @@ fn local_blocklists_publish_entries_once() {
         last_update: None,
         entries: 0,
         error: None,
+        category: "Custom".into(),
     };
     let (Response::Blocklist(l), _) = d.handle_request(Request::PutBlocklist(info), 0) else { panic!() };
     let (_, out) = d.handle_request(Request::SetBlocklistText { id: l.id, text: "ads.test\ntracker.test\n".into() }, 0);
@@ -411,4 +412,66 @@ fn switching_to_silent_mode_releases_waiting_connections() {
     );
     let Response::Status(st) = d.handle_request(Request::Status, 0).0 else { panic!() };
     assert_eq!(st.pending_alerts, 0);
+}
+
+#[test]
+fn bypass_protection_adds_builtin_rules_and_dns_reasons_are_readable() {
+    let mut r = rig();
+    let d = &mut r.d;
+    assert!(bypass_rules(&d.settings().dns).is_empty());
+    let mut st = d.settings().clone();
+    st.dns.block_bypass = true;
+    d.handle_request(Request::SetSettings(Box::new(st)), 0);
+    let set = d.rule_set();
+    assert!(set.rules.iter().any(|r| r.id.0 >= BUILTIN_RULE_IDS && r.ports == PortRange::single(853)));
+    let engine = Engine::build(&set).unwrap().0;
+    let app = safari().identity;
+    let conn = |ip: &str, port| Connection {
+        app: &app,
+        helper: None,
+        direction: Direction::Outgoing,
+        protocol: 6,
+        remote_ip: ip.parse().unwrap(),
+        port,
+        hostname: None,
+    };
+    assert_eq!(engine.decide(&conn("8.8.8.8", 443), 0).map(|d| d.action), Some(Action::Deny));
+    assert_eq!(engine.decide(&conn("203.0.113.1", 853), 0).map(|d| d.action), Some(Action::Deny));
+    assert_eq!(engine.decide(&conn("203.0.113.1", 443), 0), None, "ordinary HTTPS untouched");
+    // Readable reasons in the DNS log.
+    let list = d.lists.first().cloned();
+    assert_eq!(d.block_reason("rule:12"), "Rule 12");
+    assert_eq!(d.block_reason("SafeSearch"), "SafeSearch");
+    if let Some(l) = list {
+        assert_eq!(d.block_reason(&format!("list:{}", l.id.0)), if l.category.is_empty() { l.name } else { l.category });
+    }
+}
+
+#[test]
+fn catalog_is_merged_into_existing_installs() {
+    let dir = std::env::temp_dir().join(format!("hushd-test-catalog-{}", std::process::id()));
+    let store = Store::open_in_memory().unwrap();
+    // An older install: one list without a category.
+    let mut old = hush_blocklists::catalog().remove(0);
+    old.category = String::new();
+    store.put_blocklist(&mut old).unwrap();
+    let platform = Platform { boot_time: 1, process_alive: Box::new(|_| true), network: Box::new(NetworkContext::default) };
+    let mut d = Daemon::new(store, dir.clone(), Box::new(NoGeo), platform, 0).unwrap();
+    let Response::Blocklists(l) = d.handle_request(Request::ListBlocklists, 0).0 else { panic!() };
+    assert_eq!(l.len(), hush_blocklists::catalog().len(), "new lists added, none duplicated");
+    assert!(l.iter().all(|x| !x.category.is_empty()));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn review_items_can_be_dismissed_but_waiting_ones_cannot() {
+    let mut r = rig();
+    let d = &mut r.d;
+    d.handle_ext(ExtToDaemon::Flow { info: flow(1, "a.test", 443), outcome: FlowOutcome::Silent(Action::Deny) }, 10_000);
+    d.handle_ext(ExtToDaemon::Flow { info: flow(2, "b.test", 443), outcome: FlowOutcome::Paused }, 10_000);
+    let ids: Vec<u64> = alerts(d).iter().map(|a| a.id).collect();
+    d.handle_request(Request::DismissAlerts(ids), 0);
+    let left = alerts(d);
+    assert_eq!(left.len(), 1);
+    assert!(left[0].pending);
 }

@@ -80,3 +80,9 @@ button.small { padding: 2px 8px; font-size: 12px; }
 .spark { display: flex; align-items: flex-end; gap: 1px; height: 54px; margin: 4px 0; }
 .spark-bar { flex: 1; background: var(--accent); opacity: .7; border-radius: 1px; }
 .spark-bar.sel { opacity: 1; background: var(--warn); }
+.cats { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.cats .row { flex-wrap: wrap; }
+.chip { border: 1px solid var(--line); border-radius: 12px; padding: 2px 9px; background: var(--bg); }
+.stats-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 10px; }
+.card .row + .row { margin-top: 8px; }
+.site-group .domain { padding-left: 18px; }

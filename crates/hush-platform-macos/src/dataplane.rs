@@ -186,7 +186,44 @@ impl DataPlane {
         self.decide(info, now)
     }
 
+    /// Whether a rule or blocklist denies `name` for `app` at the DNS level.
+    /// Only name-based rules (hosts, domains) that apply to every port and
+    /// protocol count, so a rule like "deny app → example.com port 443" does
+    /// not stop the lookup itself. Returns the reason for the DNS log.
+    pub fn dns_block(&self, app: &hush_core::ProcessIdentity, name: &str, now: UnixTime) -> Option<String> {
+        let engine = self.engine.as_ref()?;
+        let conn = Connection {
+            app,
+            helper: None,
+            direction: Direction::Outgoing,
+            protocol: 0,
+            remote_ip: IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+            port: 0,
+            hostname: Some(name),
+        };
+        let d = engine.decide(&conn, now)?;
+        if d.action != Action::Deny || !matches!(d.specificity.remote_rank, 6 | 7) {
+            return None;
+        }
+        Some(match d.matched {
+            Matched::Rule(r) => format!("rule:{}", r.0),
+            Matched::Blocklist(l) => format!("list:{}", l.0),
+        })
+    }
+
+    fn is_own_extension(info: &FlowInfo) -> bool {
+        info.app
+            .identity
+            .code_id
+            .as_ref()
+            .is_some_and(|c| c.team.as_deref() == Some(hush_core::product::TEAM_ID) && &*c.signing_id == hush_core::product::EXTENSION_ID)
+    }
+
     fn decide(&mut self, info: &FlowInfo, now: UnixTime) -> Verdict {
+        // Hush's own upstream connections (encrypted DNS) are never filtered.
+        if Self::is_own_extension(info) {
+            return Verdict::Allow;
+        }
         let (verdict, outcome) = match &self.engine {
             None => {
                 let a = self.fallback();
@@ -369,6 +406,36 @@ mod tests {
         for c in chunks(&RuleSet { rules, ..RuleSet::default() }, BlobKind::RuleSet { generation: 1 }).unwrap() {
             dp.handle(c);
         }
+    }
+
+    #[test]
+    fn dns_blocks_only_name_rules_for_any_port() {
+        let mut dp = DataPlane::new(true);
+        dp.daemon_connected();
+        let mut port_only = Rule::new(2, Action::Deny, RemoteMatcher::Hosts(vec!["web.test".into()]));
+        port_only.ports = hush_core::PortRange::single(443);
+        load(
+            &mut dp,
+            vec![
+                Rule::new(1, Action::Deny, RemoteMatcher::Domains(vec!["adult.test".into()])),
+                port_only,
+                Rule::new(3, Action::Deny, RemoteMatcher::Any),
+            ],
+        );
+        let app = flow(1, 6, "1.2.3.4:443", None).app.identity;
+        assert_eq!(dp.dns_block(&app, "www.adult.test", 0).as_deref(), Some("rule:1"));
+        assert_eq!(dp.dns_block(&app, "web.test", 0), None, "port-specific rules do not block lookups");
+        assert_eq!(dp.dns_block(&app, "other.test", 0), None, "deny-anywhere rules do not block lookups");
+    }
+
+    #[test]
+    fn own_extension_is_never_filtered() {
+        let mut dp = DataPlane::new(false);
+        let mut f = flow(1, 6, "9.9.9.9:443", None);
+        f.app.identity.code_id =
+            Some(hush_core::CodeId { team: Some(hush_core::product::TEAM_ID.into()), signing_id: hush_core::product::EXTENSION_ID.into() });
+        assert_eq!(dp.new_flow(&mut f, true, 0), Verdict::Allow, "even fail-closed with no rules");
+        assert!(dp.outbox.is_empty(), "not logged");
     }
 
     #[test]

@@ -27,8 +27,8 @@ pub enum ServerFrame {
     Response {
         /// Request ID.
         id: u64,
-        /// Answer.
-        body: Response,
+        /// Answer (boxed: responses are much larger than events).
+        body: Box<Response>,
     },
     /// Pushed to subscribers.
     Event(Event),
@@ -130,6 +130,10 @@ pub enum Request {
     ClearHistory,
     /// Ask the research assistant plugin (if any) about a connection.
     Explain(u64),
+    /// DNS protection statistics since a time.
+    DnsStats(UnixTime),
+    /// Remove review items (alerts that are not holding a connection).
+    DismissAlerts(Vec<u64>),
 }
 
 /// Daemon answers.
@@ -181,6 +185,8 @@ pub enum Response {
     Findings(Vec<hush_core::tidy::Finding>),
     /// Text: exported rules, a backup, or an explanation.
     Text(String),
+    /// See [`Request::DnsStats`].
+    DnsStats(Box<DnsStats>),
 }
 
 /// A named application group as stored.
@@ -479,6 +485,9 @@ pub struct DnsQuery {
     pub search: Option<String>,
     /// Most rows.
     pub limit: u32,
+    /// Only blocked or rewritten lookups.
+    #[serde(default)]
+    pub blocked_only: bool,
 }
 
 /// One DNS lookup.
@@ -500,6 +509,26 @@ pub struct DnsRecord {
     pub resolver: String,
     /// Round trip.
     pub millis: u32,
+    /// Why the lookup was blocked or rewritten, if it was ("Adult", "SafeSearch", "rule 12"…).
+    #[serde(default)]
+    pub blocked: Option<String>,
+}
+
+/// DNS protection statistics for a period.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DnsStats {
+    /// Lookups.
+    pub total: u64,
+    /// Lookups blocked or rewritten.
+    pub blocked: u64,
+    /// Counts by reason.
+    pub by_reason: Vec<(String, u64)>,
+    /// Most blocked names.
+    pub top_blocked: Vec<(String, u64)>,
+    /// Most looked-up names.
+    pub top_names: Vec<(String, u64)>,
+    /// Apps with the most lookups.
+    pub top_apps: Vec<(String, u64)>,
 }
 
 /// Health of one resolver.

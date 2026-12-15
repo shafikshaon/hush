@@ -48,7 +48,7 @@ impl Client {
                     ServerFrame::Response { id, body } => {
                         let waiter = p.lock().ok().and_then(|mut m| m.remove(&id));
                         if let Some(w) = waiter {
-                            let _ = w.send(body);
+                            let _ = w.send(*body);
                         }
                     }
                     ServerFrame::Event(ev) => {

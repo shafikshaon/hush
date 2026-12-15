@@ -20,6 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio_rustls::client::TlsStream;
 
+pub mod policy;
 mod route;
 pub use route::{Route, SplitDomain, route};
 
@@ -356,6 +357,8 @@ pub struct Answered {
     pub via: String,
     /// Round trip.
     pub millis: u32,
+    /// Why the answer was blocked or rewritten, if it was.
+    pub blocked: Option<String>,
 }
 
 /// The DNS proxy's resolver chain.
@@ -398,25 +401,65 @@ impl DnsEngine {
         match route(&name, &self.split, original) {
             Route::Network(server) => {
                 let answer = plain_udp(query, server).await?;
-                return Ok(Answered { answer, via: "Network".into(), millis: elapsed() });
+                return Ok(Answered { answer, via: "Network".into(), millis: elapsed(), blocked: None });
             }
             Route::Encrypted => {}
         }
+        // Encryption off: pass the query to the network's resolver unchanged.
+        if !self.settings.enabled {
+            let server = original.ok_or(DnsError::Exhausted)?;
+            let answer = plain_udp(query, server).await?;
+            return Ok(Answered { answer, via: "Network".into(), millis: elapsed(), blocked: None });
+        }
         if let Ok(a) = self.primary.query(query).await {
-            return Ok(Answered { answer: a, via: self.primary.resolver.name.clone(), millis: elapsed() });
+            return Ok(Answered { answer: a, via: self.primary.resolver.name.clone(), millis: elapsed(), blocked: None });
         }
         if let Some(f) = &self.fallback
             && let Ok(a) = f.query(query).await
         {
-            return Ok(Answered { answer: a, via: f.resolver.name.clone(), millis: elapsed() });
+            return Ok(Answered { answer: a, via: f.resolver.name.clone(), millis: elapsed(), blocked: None });
         }
         if self.settings.use_system_when_unavailable
             && let Some(server) = original
         {
             let answer = plain_udp(query, server).await?;
-            return Ok(Answered { answer, via: "Network (fallback)".into(), millis: elapsed() });
+            return Ok(Answered { answer, via: "Network (fallback)".into(), millis: elapsed(), blocked: None });
         }
         Err(DnsError::Exhausted)
+    }
+
+    /// Answers a query with every policy applied. `rule_block` is set when a
+    /// rule or blocklist denies the name for the asking app.
+    pub async fn answer(&self, query: &[u8], original: Option<SocketAddr>, rule_block: Option<String>) -> Result<Answered, DnsError> {
+        let local = |answer: Option<Vec<u8>>, reason: String| {
+            answer
+                .map(|a| Answered { answer: a, via: "Hush".into(), millis: 0, blocked: Some(reason) })
+                .ok_or_else(|| DnsError::Protocol("malformed query".into()))
+        };
+        if let Some(reason) = rule_block {
+            return local(policy::blocked_answer(query), reason);
+        }
+        let name = qname(query).unwrap_or_default();
+        match policy::special(&name, &self.settings) {
+            policy::Verdict::Pass => {}
+            policy::Verdict::Block(reason) => return local(policy::blocked_answer(query), reason),
+            policy::Verdict::NxDomain(reason) => return local(policy::nxdomain(query), reason),
+            policy::Verdict::Rewrite { target, reason } => {
+                let q = policy::retarget(query, &target).ok_or_else(|| DnsError::Protocol("malformed query".into()))?;
+                let mut a = self.resolve(&q, original).await?;
+                a.answer = policy::rewritten_answer(query, &target, &a.answer).ok_or_else(|| DnsError::Protocol("bad answer".into()))?;
+                a.blocked = Some(reason);
+                return Ok(a);
+            }
+        }
+        let mut a = self.resolve(query, original).await?;
+        // Names that stay on the local network may legitimately have private addresses.
+        let public = route(&name, &self.split, original) == Route::Encrypted;
+        if self.settings.rebinding_protection && public && policy::is_rebinding(&a.answer) {
+            a.answer = policy::blocked_answer(query).unwrap_or(a.answer);
+            a.blocked = Some("Rebinding protection".into());
+        }
+        Ok(a)
     }
 
     /// Health of each resolver.

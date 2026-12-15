@@ -25,6 +25,8 @@ pub enum GroupBy {
     Domain,
     /// By country, then server.
     Country,
+    /// By site visit (app + the site that started a burst), then domain.
+    Site,
 }
 
 /// One group in the hierarchy.
@@ -54,12 +56,36 @@ fn domain(c: &ConnectionEvent) -> String {
 
 /// Groups connections two levels deep.
 pub fn group(rows: &[ConnectionEvent], by: GroupBy) -> Vec<Group> {
+    if by == GroupBy::Site {
+        return crate::sites::visits(rows, crate::sites::GAP_SECS)
+            .into_iter()
+            .map(|v| Group {
+                label: format!("{} · {} · {}", v.app, v.site, &hush_core::time::format_utc(v.start)[11..]),
+                count: v.domains.iter().map(|d| d.connections.len()).sum(),
+                denied: v.domains.iter().map(|d| d.denied).sum(),
+                bytes: 0,
+                children: v
+                    .domains
+                    .iter()
+                    .map(|d| Group {
+                        label: d.domain.clone(),
+                        count: d.connections.len(),
+                        denied: d.denied,
+                        bytes: 0,
+                        children: Vec::new(),
+                        ids: d.connections.clone(),
+                    })
+                    .collect(),
+                ids: Vec::new(),
+            })
+            .collect();
+    }
     let mut top: BTreeMap<String, BTreeMap<String, Group>> = BTreeMap::new();
     for c in rows {
         let (a, b) = match by {
             GroupBy::App => (c.app.name.clone(), server(c)),
             GroupBy::Domain => (domain(c), c.app.name.clone()),
-            GroupBy::Country => (c.location.country.clone().unwrap_or_else(|| "Unknown".into()), server(c)),
+            GroupBy::Country | GroupBy::Site => (c.location.country.clone().unwrap_or_else(|| "Unknown".into()), server(c)),
         };
         let leaf = top.entry(a).or_default().entry(b.clone()).or_insert_with(|| Group { label: b, ..Group::default() });
         leaf.count += 1;
@@ -177,11 +203,12 @@ pub fn Monitor() -> Element {
             div { class: "row toolbar",
                 input { r#type: "search", class: "grow", placeholder: "Search: app:safari host:apple country:DE city:berlin since:2h denied incoming",
                     value: "{text}", oninput: move |e| text.set(e.value()) }
-                select { value: match by() { GroupBy::App => "app", GroupBy::Domain => "domain", GroupBy::Country => "country" },
-                    onchange: move |e| by.set(match e.value().as_str() { "domain" => GroupBy::Domain, "country" => GroupBy::Country, _ => GroupBy::App }),
+                select { value: match by() { GroupBy::App => "app", GroupBy::Domain => "domain", GroupBy::Country => "country", GroupBy::Site => "site" },
+                    onchange: move |e| by.set(match e.value().as_str() { "domain" => GroupBy::Domain, "country" => GroupBy::Country, "site" => GroupBy::Site, _ => GroupBy::App }),
                     option { value: "app", "By app" }
                     option { value: "domain", "By domain" }
                     option { value: "country", "By country" }
+                    option { value: "site", "By site visit" }
                 }
             }
             div { class: "row toolbar",

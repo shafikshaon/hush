@@ -484,7 +484,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             }
         }
         Cmd::Dns { search, limit } => {
-            let Response::Dns(rows) = call(&c, Request::QueryDns(DnsQuery { since: None, search, limit })).await? else {
+            let Response::Dns(rows) = call(&c, Request::QueryDns(DnsQuery { since: None, search, limit, blocked_only: false })).await?
+            else {
                 bail!("unexpected answer")
             };
             if json {
