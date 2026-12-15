@@ -81,7 +81,7 @@ pub fn Setup() -> Element {
             div { class: "card row",
                 div { class: "grow small",
                     b { "Restart the background service" }
-                    div { class: "muted", "Needed once after updating from a build older than 10 December 2026; later builds restart themselves." }
+                    div { class: "muted", "Reloads the service from the installed app. Hush shows a banner when an update needs this." }
                 }
                 button { class: "btn",
                     onclick: move |_| match setup::restart_daemon_with_admin() {

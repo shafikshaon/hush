@@ -225,6 +225,9 @@ pub enum ExtensionState {
 pub struct Status {
     /// Daemon version.
     pub version: String,
+    /// Daemon build number (empty from daemons older than 0.3).
+    #[serde(default)]
+    pub build: String,
     /// Extension.
     pub extension: ExtensionState,
     /// Filter mode.

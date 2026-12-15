@@ -11,6 +11,11 @@ OUT="$ROOT/target/release-build"
 DIST="$ROOT/dist"
 BUILD=$(date +%Y%m%d%H%M)
 VERSION=$(awk -F'"' '/MARKETING_VERSION/ {print $2; exit}' project.yml)
+CRATES_VERSION=$(awk -F'"' '/^version/ {print $2; exit}' "$ROOT/Cargo.toml")
+if [ "$VERSION" != "$CRATES_VERSION" ]; then
+  echo "Version mismatch: project.yml says $VERSION, Cargo.toml says $CRATES_VERSION" >&2
+  exit 1
+fi
 mkdir -p "$OUT" "$DIST"
 
 options() { # $1 = export | upload

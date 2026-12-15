@@ -10,6 +10,16 @@ use super::use_store;
 /// Notes that mark rules created from this page.
 const POLICY_NOTE: &str = "DNS policy";
 
+/// A rule that blocks or always allows `domain` (and its subdomains) for every app.
+pub(crate) fn policy_rule(domain: &str, action: Action) -> Option<RuleRecord> {
+    let d = hush_core::name::normalize(domain).ok()?;
+    let mut rule = Rule::new(0, action, RemoteMatcher::Domains(vec![d]));
+    rule.process = ProcessMatcher::Any;
+    let mut meta = RuleMeta::new(RuleOrigin::User, now());
+    meta.notes = POLICY_NOTE.into();
+    Some(RuleRecord { rule, meta })
+}
+
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
@@ -46,6 +56,7 @@ fn sync_proxy(_: &DnsSettings, _: Signal<Option<String>>, _: Signal<Option<bool>
 
 #[component]
 pub fn Dns() -> Element {
+    let menu = super::menu::use_menu();
     let s = use_store();
     let mut search = use_signal(String::new);
     let mut blocked_only = use_signal(|| false);
@@ -165,15 +176,11 @@ pub fn Dns() -> Element {
         move |action: Action| {
             let call = call.clone();
             move |_| {
-                let Ok(d) = hush_core::name::normalize(&new_domain()) else {
+                let Some(rec) = policy_rule(&new_domain(), action) else {
                     note.set(Some("Enter a domain like example.com".into()));
                     return;
                 };
-                let mut rule = Rule::new(0, action, RemoteMatcher::Domains(vec![d]));
-                rule.process = ProcessMatcher::Any;
-                let mut meta = RuleMeta::new(RuleOrigin::User, now());
-                meta.notes = POLICY_NOTE.into();
-                call(Request::PutRule(Box::new(RuleRecord { rule, meta })));
+                call(Request::PutRule(Box::new(rec)));
                 new_domain.set(String::new());
             }
         }
@@ -288,7 +295,14 @@ pub fn Dns() -> Element {
             thead { tr { th { "Time (UTC)" } th { "App" } th { "Name" } th { "Type" } th { "Result" } th { "Answer" } th { "Via" } } }
             tbody {
                 for r in rows {
-                    tr {
+                    tr { "data-menu": "1",
+                        oncontextmenu: {
+                            let s = s.clone();
+                            let r = r.clone();
+                            move |e: MouseEvent| {
+                                menu.show(&e, dns_menu(&s, menu, &r, search));
+                            }
+                        },
                         td { class: "muted", {hush_core::time::format_utc(r.ts)[11..].to_owned()} }
                         td { {r.app.clone().unwrap_or_else(|| "system".into())} }
                         td { "{r.name}" }
@@ -302,4 +316,40 @@ pub fn Dns() -> Element {
             }
         }
     }
+}
+
+fn dns_menu(s: &crate::store::Store, menu: super::menu::Menu, r: &DnsRecord, search: Signal<String>) -> Vec<super::menu::Entry> {
+    use super::menu::Entry;
+    let name = r.name.trim_end_matches('.').to_owned();
+    let site = hush_core::name::registrable_domain(&name);
+    let mut v = Vec::new();
+    let rule = |domain: &str, action: Action, label: String, done: &'static str| {
+        let rec = policy_rule(domain, action);
+        let s = s.clone();
+        let run = move || match rec.clone() {
+            Some(rec) => menu.call(&s, Request::PutRule(Box::new(rec)), done),
+            None => menu.toast("Not a domain name"),
+        };
+        if action == Action::Deny { Entry::danger(label, run) } else { Entry::item(label, run) }
+    };
+    v.push(rule(&name, Action::Deny, format!("Block {name}"), "Blocked for every app"));
+    if site != name {
+        v.push(rule(&site, Action::Deny, format!("Block all of {site}"), "Blocked for every app"));
+    }
+    v.push(rule(&site, Action::Allow, format!("Always allow {site}"), "Always allowed"));
+    v.push(Entry::Sep);
+    v.push(Entry::item(format!("Show only {name}"), {
+        let name = name.clone();
+        move || super::menu::set(search, name.clone())
+    }));
+    if let Some(app) = r.app.clone() {
+        v.push(Entry::item(format!("Show only {app}"), move || super::menu::set(search, app.clone())));
+    }
+    v.push(Entry::Sep);
+    v.push(Entry::item("Copy name", move || menu.copy(&name)));
+    if !r.answers.is_empty() {
+        let answers = r.answers.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
+        v.push(Entry::item("Copy answers", move || menu.copy(&answers)));
+    }
+    v
 }

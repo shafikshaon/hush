@@ -76,6 +76,7 @@ struct Lists {
 
 #[component]
 pub fn Rules() -> Element {
+    let menu = super::menu::use_menu();
     let s = use_store();
     let mut quick = use_signal(|| Quick::All);
     let mut filter = use_signal(String::new);
@@ -197,7 +198,13 @@ pub fn Rules() -> Element {
                     thead { tr { th { "" } th { "Action" } th { "Process" } th { "Server" } th { "Port" } th { "Dir" } th { "Hits" } th { "Last used" } } }
                     tbody {
                         for r in shown {
-                            tr { key: "{r.rule.id.0}", onclick: { let r = r.clone(); move |_| editing.set(Some(r.clone())) },
+                            tr { key: "{r.rule.id.0}", "data-menu": "1", onclick: { let r = r.clone(); move |_| editing.set(Some(r.clone())) },
+                                oncontextmenu: {
+                                    let s = s.clone();
+                                    let r = r.clone();
+                                    let text = format!("{:?} {} → {}", r.rule.action, describe_process(&r.rule.process, &l.app_groups), describe_remote(&r.rule.remote));
+                                    move |e: MouseEvent| menu.show(&e, rule_menu(&s, menu, &r, text.clone(), editing))
+                                },
                                 td { input { r#type: "checkbox", checked: r.rule.enabled, onclick: |e| e.stop_propagation(),
                                     onchange: { let call = call.clone(); let r = r.clone(); move |e: FormEvent| { let mut r = r.clone(); r.rule.enabled = e.checked(); call(Request::PutRule(Box::new(r))); } } } }
                                 td { class: if r.rule.action == Action::Deny { "v-denied" } else if r.rule.action == Action::Allow { "v-allowed" } else { "v-pending" },
@@ -221,6 +228,46 @@ pub fn Rules() -> Element {
                 on_delete: { let call = call.clone(); move |id| { call(Request::DeleteRules(vec![id])); editing.set(None); } } }
         }
     }
+}
+
+fn rule_menu(
+    s: &crate::store::Store,
+    menu: super::menu::Menu,
+    r: &RuleRecord,
+    text: String,
+    editing: Signal<Option<RuleRecord>>,
+) -> Vec<super::menu::Entry> {
+    use super::menu::Entry;
+    let mut v = Vec::new();
+    v.push(Entry::item("Edit…", {
+        let r = r.clone();
+        move || super::menu::set(editing, Some(r.clone()))
+    }));
+    let mut toggled = r.clone();
+    toggled.rule.enabled = !r.rule.enabled;
+    v.push(Entry::item(if r.rule.enabled { "Turn off" } else { "Turn on" }, {
+        let s = s.clone();
+        let done = if toggled.rule.enabled { "Rule turned on" } else { "Rule turned off" };
+        move || menu.call(&s, Request::PutRule(Box::new(toggled.clone())), done)
+    }));
+    let mut copy = r.clone();
+    copy.rule.id = hush_core::RuleId(0);
+    copy.meta = RuleMeta { notes: r.meta.notes.clone(), ..RuleMeta::new(RuleOrigin::User, now()) };
+    v.push(Entry::item("Duplicate…", move || super::menu::set(editing, Some(copy.clone()))));
+    let mut flipped = r.clone();
+    if matches!(r.rule.action, Action::Allow | Action::Deny) {
+        flipped.rule.action = if r.rule.action == Action::Allow { Action::Deny } else { Action::Allow };
+        let label = if flipped.rule.action == Action::Deny { "Change to Deny" } else { "Change to Allow" };
+        let s = s.clone();
+        v.push(Entry::item(label, move || menu.call(&s, Request::PutRule(Box::new(flipped.clone())), "Rule changed")));
+    }
+    v.push(Entry::Sep);
+    v.push(Entry::item("Copy description", move || menu.copy(&text)));
+    v.push(Entry::Sep);
+    let id = r.rule.id;
+    let s = s.clone();
+    v.push(Entry::danger("Delete rule", move || menu.call(&s, Request::DeleteRules(vec![id]), "Rule deleted")));
+    v
 }
 
 #[component]

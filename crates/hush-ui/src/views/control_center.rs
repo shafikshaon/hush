@@ -125,6 +125,51 @@ fn icon() -> Option<Icon> {
     Icon::from_rgba(rgba, N, N).ok()
 }
 
+/// Modes in the menu bar menu, with their check items.
+const MODES: [(&str, FilterMode, &str); 3] = [
+    ("mode:alert", FilterMode::Alert, "Alert"),
+    ("mode:deny", FilterMode::SilentDeny, "Silent: deny"),
+    ("mode:allow", FilterMode::SilentAllow, "Silent: allow"),
+];
+
+thread_local! {
+    static MODE_ITEMS: std::cell::RefCell<Vec<(FilterMode, dioxus::desktop::trayicon::menu::CheckMenuItem)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn tray_menu() -> dioxus::desktop::trayicon::menu::Menu {
+    use dioxus::desktop::trayicon::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+    let menu = Menu::new();
+    let item = |id: &str, text: &str| MenuItem::with_id(id, text, true, None);
+    let version = MenuItem::new(format!("Hush {}", hush_core::product::running_build().version), false, None);
+    let _ = menu.append(&version);
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&item("open", "Open Hush"));
+    let _ = menu.append(&item("alerts", "Alerts & Review"));
+    let _ = menu.append(&item("checkup", "Security Checkup"));
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&MenuItem::new("Mode", false, None));
+    let checks: Vec<_> = MODES.iter().map(|(id, m, label)| (*m, CheckMenuItem::with_id(*id, *label, true, false, None))).collect();
+    for (_, c) in &checks {
+        let _ = menu.append(c);
+    }
+    MODE_ITEMS.with(|x| *x.borrow_mut() = checks);
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&item("about", "About Hush"));
+    let _ = menu.append(&item("quit", "Quit Hush"));
+    menu
+}
+
+/// Ticks the current mode in the menu bar menu.
+pub fn sync_tray_mode(mode: Option<FilterMode>) {
+    MODE_ITEMS.with(|x| {
+        for (m, item) in x.borrow().iter() {
+            if item.is_checked() != (Some(*m) == mode) {
+                item.set_checked(Some(*m) == mode);
+            }
+        }
+    });
+}
+
 /// Whether the panel window is open.
 static OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -136,7 +181,12 @@ thread_local! {
 /// Installs the menu bar icon; clicking it shows or hides the Control Center.
 pub fn use_tray() {
     use_hook(|| {
-        let tray = TrayIconBuilder::new().with_tooltip("Hush").with_icon_as_template(true).with_menu_on_left_click(false);
+        // Left click opens the Control Center; right click (or Control-click) opens this menu.
+        let tray = TrayIconBuilder::new()
+            .with_tooltip("Hush")
+            .with_icon_as_template(true)
+            .with_menu(Box::new(tray_menu()))
+            .with_menu_on_left_click(false);
         let tray = match icon() {
             Some(i) => tray.with_icon(i),
             None => tray.with_title("Hush"),
@@ -144,6 +194,20 @@ pub fn use_tray() {
         match tray.build() {
             Ok(t) => TRAY.with(|x| *x.borrow_mut() = Some(t)),
             Err(e) => tracing::error!(%e, "menu bar icon failed"),
+        }
+    });
+    dioxus::desktop::use_tray_menu_event_handler(|ev| {
+        use super::{Command, Page, command};
+        match ev.id.0.as_str() {
+            "open" => command(Command::Show(Page::Monitor)),
+            "alerts" => command(Command::Show(Page::Alerts)),
+            "checkup" => command(Command::Show(Page::Security)),
+            "about" => command(Command::Show(Page::About)),
+            "mode:alert" => command(Command::Mode(FilterMode::Alert)),
+            "mode:deny" => command(Command::Mode(FilterMode::SilentDeny)),
+            "mode:allow" => command(Command::Mode(FilterMode::SilentAllow)),
+            "quit" => command(Command::Quit),
+            _ => {}
         }
     });
     use_tray_icon_event_handler(|ev| {

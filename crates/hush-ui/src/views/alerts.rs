@@ -151,9 +151,11 @@ fn VisitCard(visit: Visit, alert_of: HashMap<u64, u64>, on_error: EventHandler<S
 #[component]
 fn OneByOne(alerts: Vec<Alert>, on_error: EventHandler<String>) -> Element {
     let s = use_store();
+    let menu = super::menu::use_menu();
     rsx! {
         for a in alerts {
-            div { class: "card row", key: "{a.id}",
+            div { class: "card row", key: "{a.id}", "data-menu": "1",
+                oncontextmenu: { let s = s.clone(); let a = a.clone(); move |e: MouseEvent| menu.show(&e, alert_menu(&s, menu, &a)) },
                 div { class: "grow",
                     div { b { "{a.connection.app.name}" } " → " b { {a.connection.hostname.clone().unwrap_or_else(|| a.connection.remote_ip.to_string())} } }
                     div { class: "muted small", {format!("port {} · {} attempt(s) · {}", a.connection.remote_port, a.attempts, if a.pending { "waiting for you" } else { "for review" })} }
@@ -182,4 +184,38 @@ fn OneByOne(alerts: Vec<Alert>, on_error: EventHandler<String>) -> Element {
             }
         }
     }
+}
+
+fn alert_menu(s: &crate::store::Store, menu: super::menu::Menu, a: &Alert) -> Vec<super::menu::Entry> {
+    use super::menu::Entry;
+    let c = &a.connection;
+    let server = c.hostname.clone().unwrap_or_else(|| c.remote_ip.to_string());
+    let site = c.hostname.as_deref().map(hush_core::name::registrable_domain);
+    let mut v = Vec::new();
+    let answer = |label: String, action: Action, remote: RemoteScope, duration: Duration| {
+        let s = s.clone();
+        let id = a.id;
+        let ans = AlertAnswer { action, process: ProcessScope::ThisApp, remote, this_port: false, this_protocol: false, duration };
+        let run = move || menu.call(&s, Request::AnswerAlert { alert: id, answer: ans.clone() }, "Answered");
+        if action == Action::Deny { Entry::danger(label, run) } else { Entry::item(label, run) }
+    };
+    v.push(answer(format!("Allow {server}"), Action::Allow, RemoteScope::Host, Duration::Forever));
+    v.push(answer(format!("Deny {server}"), Action::Deny, RemoteScope::Host, Duration::Forever));
+    if let Some(site) = site.clone() {
+        v.push(answer(format!("Allow all of {site}"), Action::Allow, RemoteScope::Domain(site.clone()), Duration::Forever));
+        v.push(answer(format!("Deny all of {site}"), Action::Deny, RemoteScope::Domain(site), Duration::Forever));
+    }
+    v.push(answer("Allow for 1 hour".into(), Action::Allow, RemoteScope::Host, Duration::Minutes(60)));
+    v.push(answer("Allow once".into(), Action::Allow, RemoteScope::Host, Duration::Once));
+    if !a.pending {
+        v.push(Entry::Sep);
+        let s = s.clone();
+        let id = a.id;
+        v.push(Entry::item("Dismiss", move || menu.call(&s, Request::DismissAlerts(vec![id]), "Dismissed")));
+    }
+    v.push(Entry::Sep);
+    v.push(Entry::item("Copy server", move || menu.copy(&server)));
+    let path = c.app.path.to_string();
+    v.push(Entry::item("Copy app path", move || menu.copy(&path)));
+    v
 }

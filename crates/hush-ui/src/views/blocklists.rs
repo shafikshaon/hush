@@ -19,6 +19,7 @@ fn format_name(f: ListFormat) -> &'static str {
 #[component]
 pub fn Blocklists() -> Element {
     let s = use_store();
+    let menu = super::menu::use_menu();
     let version = s.data().rules_version;
     let lists = {
         let s = s.clone();
@@ -57,7 +58,8 @@ pub fn Blocklists() -> Element {
         p { class: "muted small", "Lists deny outgoing connections for every app. Your own rules for the same server take precedence." }
         if let Some(n) = note() { div { class: "banner", onclick: move |_| note.set(None), "{n}" } }
         for l in all.clone() {
-            div { class: "card", key: "{l.id.0}",
+            div { class: "card", key: "{l.id.0}", "data-menu": "1",
+                oncontextmenu: { let s = s.clone(); let l = l.clone(); move |e: MouseEvent| menu.show(&e, list_menu(&s, menu, &l)) },
                 div { class: "row",
                     input { r#type: "checkbox", checked: l.enabled, onchange: { let call = call.clone(); let l = l.clone(); move |e: FormEvent| { let mut l = l.clone(); l.enabled = e.checked(); call(Request::PutBlocklist(l)); } } }
                     div { class: "grow",
@@ -119,4 +121,28 @@ pub fn Blocklists() -> Element {
             }, "Add" }
         }
     }
+}
+
+fn list_menu(s: &crate::store::Store, menu: super::menu::Menu, l: &hush_core::BlocklistInfo) -> Vec<super::menu::Entry> {
+    use super::menu::Entry;
+    let mut v = Vec::new();
+    let mut toggled = l.clone();
+    toggled.enabled = !l.enabled;
+    v.push(Entry::item(if l.enabled { "Turn off" } else { "Turn on" }, {
+        let s = s.clone();
+        let done = if toggled.enabled { "List turned on" } else { "List turned off" };
+        move || menu.call(&s, Request::PutBlocklist(toggled.clone()), done)
+    }));
+    if let Some(url) = l.url.clone() {
+        let s2 = s.clone();
+        let id = l.id;
+        v.push(Entry::item("Update now", move || menu.call(&s2, Request::RefreshBlocklist(id), "Updating")));
+        v.push(Entry::Sep);
+        v.push(Entry::item("Copy address", move || menu.copy(&url)));
+    }
+    v.push(Entry::Sep);
+    let id = l.id;
+    let s = s.clone();
+    v.push(Entry::danger("Remove list", move || menu.call(&s, Request::DeleteBlocklist(id), "List removed")));
+    v
 }

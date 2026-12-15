@@ -121,6 +121,7 @@ const RANGES: [(&str, u64); 6] =
 
 #[component]
 pub fn Monitor() -> Element {
+    let menu = super::menu::use_menu();
     let s = use_store();
     let mut text = use_signal(String::new);
     let mut by = use_signal(|| GroupBy::App);
@@ -228,7 +229,15 @@ pub fn Monitor() -> Element {
                 div { class: "groups",
                     for g in groups {
                         div { key: "{g.label}",
-                            div { class: "group-row", onclick: { let l = g.label.clone(); move |_| { let mut e = expanded.write(); if !e.remove(&l) { e.insert(l.clone()); } } },
+                            div { class: "group-row", "data-menu": "1", onclick: { let l = g.label.clone(); move |_| { let mut e = expanded.write(); if !e.remove(&l) { e.insert(l.clone()); } } },
+                                oncontextmenu: {
+                                    let s = s.clone();
+                                    let first = g.children.first().and_then(|c| c.ids.last()).and_then(|id| rows.iter().find(|r| r.id == *id)).cloned();
+                                    let label = g.label.clone();
+                                    move |e: MouseEvent| {
+                                                menu.show(&e, group_menu(&s, menu, by(), &label, first.as_ref(), text, expanded));
+                                    }
+                                },
                                 span { class: "chev", if expanded().contains(&g.label) { "▾" } else { "▸" } }
                                 span { class: "grow ellipsis", b { "{g.label}" } }
                                 if g.denied > 0 { span { class: "v-denied small", "{g.denied} denied" } }
@@ -236,7 +245,16 @@ pub fn Monitor() -> Element {
                             }
                             if expanded().contains(&g.label) {
                                 for c in g.children.iter() {
-                                    div { key: "{g.label}/{c.label}", class: "group-child",
+                                    div { key: "{g.label}/{c.label}", class: "group-child", "data-menu": "1",
+                                        oncontextmenu: {
+                                            let s = s.clone();
+                                            let conn = c.ids.last().and_then(|id| rows.iter().find(|r| r.id == *id)).cloned();
+                                            let id = c.ids.last().copied();
+                                            move |e: MouseEvent| {
+                                                                selected.set(id);
+                                                if let Some(conn) = &conn { menu.show(&e, connection_menu(&s, menu, conn, text)); }
+                                            }
+                                        },
                                         class: if c.ids.contains(&selected().unwrap_or(0)) { "sel" } else { "" },
                                         onclick: { let id = c.ids.last().copied(); move |_| selected.set(id) },
                                         span { class: "grow ellipsis", "{c.label}" }
@@ -325,6 +343,106 @@ fn WorldMap(points: Vec<MapPoint>, on_country: EventHandler<String>) -> Element 
         }
         div { class: "muted small", "Map: Natural Earth (public domain). Locations: IP Geolocation by DB-IP." }
     }
+}
+
+/// Menu for one server (or app) row.
+pub(crate) fn connection_menu(
+    s: &crate::store::Store,
+    menu: super::menu::Menu,
+    c: &ConnectionEvent,
+    text: Signal<String>,
+) -> Vec<super::menu::Entry> {
+    use super::menu::Entry;
+    let app = c.app.name.clone();
+    let srv = server(c);
+    let mut v = Vec::new();
+    let put = |rec: RuleRecord, label: String, deny: bool| {
+        let s = s.clone();
+        let run = move || menu.call(&s, Request::PutRule(Box::new(rec.clone())), "Rule created");
+        if deny { Entry::danger(label, run) } else { Entry::item(label, run) }
+    };
+    v.push(put(quick_rule(c, Action::Allow, None), format!("Allow {app} → {srv}"), false));
+    v.push(put(quick_rule(c, Action::Deny, None), format!("Deny {app} → {srv}"), true));
+    v.push(put(quick_rule(c, Action::Allow, Some(60)), "Allow for 1 hour".into(), false));
+    v.push(put(quick_rule(c, Action::Deny, Some(60)), "Deny for 1 hour".into(), true));
+    if let Some(dom) = c.hostname.as_deref().map(hush_core::name::registrable_domain).and_then(|d| hush_core::name::normalize(&d).ok()) {
+        v.push(Entry::Sep);
+        let mut allow = quick_rule(c, Action::Allow, None);
+        allow.rule.remote = RemoteMatcher::Domains(vec![dom.clone()]);
+        v.push(put(allow, format!("Allow {app} → all of {dom}"), false));
+        let mut deny = quick_rule(c, Action::Deny, None);
+        deny.rule.remote = RemoteMatcher::Domains(vec![dom.clone()]);
+        v.push(put(deny, format!("Deny {app} → all of {dom}"), true));
+        if let Some(rec) = super::dns::policy_rule(&dom, Action::Deny) {
+            v.push(put(rec, format!("Block {dom} for every app"), true));
+        }
+    }
+    v.push(Entry::Sep);
+    v.push(Entry::item(format!("Show only {app}"), {
+        let app = app.clone();
+        move || super::menu::set(text, format!("app:\"{app}\""))
+    }));
+    if let Some(h) = c.hostname.clone() {
+        v.push(Entry::item(format!("Show only {h}"), move || super::menu::set(text, format!("host:{h}"))));
+    }
+    v.push(Entry::Sep);
+    if let Some(h) = c.hostname.clone() {
+        v.push(Entry::item("Copy host name", move || menu.copy(&h)));
+    }
+    let ip = c.remote_ip.to_string();
+    v.push(Entry::item("Copy IP address", move || menu.copy(&ip)));
+    let path = c.app.path.to_string();
+    v.push(Entry::item("Copy app path", move || menu.copy(&path)));
+    v
+}
+
+/// Menu for a top-level group row.
+fn group_menu(
+    s: &crate::store::Store,
+    menu: super::menu::Menu,
+    by: GroupBy,
+    label: &str,
+    sample: Option<&ConnectionEvent>,
+    text: Signal<String>,
+    expanded: Signal<std::collections::BTreeSet<String>>,
+) -> Vec<super::menu::Entry> {
+    use super::menu::Entry;
+    let mut v = Vec::new();
+    let open = expanded.peek().contains(label);
+    v.push(Entry::item(if open { "Collapse" } else { "Expand" }, {
+        let l = label.to_owned();
+        move || {
+            let mut expanded = expanded;
+            let mut e = expanded.write();
+            if !e.remove(&l) {
+                e.insert(l.clone());
+            }
+        }
+    }));
+    let filter = match (by, sample) {
+        (GroupBy::App, Some(c)) => Some(format!("app:\"{}\"", c.app.name)),
+        (GroupBy::Domain, _) => Some(format!("host:{label}")),
+        (GroupBy::Country, Some(c)) => c.location.country.clone().map(|cc| format!("country:{cc}")),
+        _ => None,
+    };
+    if let Some(f) = filter {
+        v.push(Entry::item("Show only this", move || super::menu::set(text, f.clone())));
+    }
+    if let (GroupBy::App, Some(c)) = (by, sample) {
+        v.push(Entry::Sep);
+        for (action, verb) in [(Action::Allow, "Allow"), (Action::Deny, "Deny")] {
+            let mut rec = quick_rule(c, action, None);
+            rec.rule.remote = RemoteMatcher::Any;
+            let s = s.clone();
+            let run = move || menu.call(&s, Request::PutRule(Box::new(rec.clone())), "Rule created");
+            let label = format!("{verb} {} → any server", c.app.name);
+            v.push(if action == Action::Deny { Entry::danger(label, run) } else { Entry::item(label, run) });
+        }
+    }
+    v.push(Entry::Sep);
+    let l = label.to_owned();
+    v.push(Entry::item("Copy name", move || menu.copy(&l)));
+    v
 }
 
 /// Builds a rule for "this app to this server".

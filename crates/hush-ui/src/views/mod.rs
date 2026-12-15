@@ -5,12 +5,14 @@ use dioxus::prelude::*;
 
 use crate::store::{Store, store};
 
+mod about;
 mod alert_window;
 mod alerts;
 mod blocklists;
 pub mod control_center;
 mod dns;
 mod live;
+pub(crate) mod menu;
 pub mod monitor;
 mod profiles;
 pub(crate) mod rules;
@@ -68,8 +70,31 @@ pub fn use_store() -> Store {
     s
 }
 
+/// Commands from outside the main window (the menu bar menu).
+pub(crate) enum Command {
+    /// Bring the main window forward on a page.
+    Show(Page),
+    /// Switch the filter mode.
+    Mode(hush_core::FilterMode),
+    /// Quit the app (protection continues: the service and extension keep running).
+    Quit,
+}
+
+thread_local! {
+    static COMMANDS: std::cell::RefCell<Option<tokio::sync::mpsc::UnboundedSender<Command>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Sends a command to the main window.
+pub(crate) fn command(c: Command) {
+    COMMANDS.with(|x| {
+        if let Some(tx) = x.borrow().as_ref() {
+            let _ = tx.send(c);
+        }
+    });
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Page {
+pub(crate) enum Page {
     Security,
     Monitor,
     Alerts,
@@ -79,6 +104,7 @@ enum Page {
     Profiles,
     Settings,
     Setup,
+    About,
 }
 
 /// Work that runs for the life of the app: sounds, alert windows, network changes.
@@ -160,11 +186,47 @@ fn App() -> Element {
         crate::setup::activate_extension(tx.clone());
         crate::setup::refresh_configurations(tx);
     });
+    let menu = menu::provide();
     let mut page = use_signal(|| Page::Security);
-    let (connected, error, pending, ext) = {
+    // Commands from the menu bar menu.
+    {
+        let s = s.clone();
+        use_future(move || {
+            let s = s.clone();
+            async move {
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                COMMANDS.with(|x| *x.borrow_mut() = Some(tx));
+                while let Some(c) = rx.recv().await {
+                    match c {
+                        Command::Show(p) => {
+                            page.set(p);
+                            show_main_window();
+                        }
+                        Command::Mode(m) => {
+                            if let hush_ipc::Response::Error(e) = s.call(hush_ipc::Request::SetMode(m)).await {
+                                menu.toast(e);
+                            }
+                        }
+                        Command::Quit => std::process::exit(0),
+                    }
+                }
+            }
+        });
+    }
+    let (connected, error, pending, ext, mode, service_build) = {
         let d = s.data();
-        (d.connected, d.error.clone(), d.alerts.values().filter(|a| a.pending).count(), d.status.as_ref().map(|st| st.extension))
+        (
+            d.connected,
+            d.error.clone(),
+            d.alerts.values().filter(|a| a.pending).count(),
+            d.status.as_ref().map(|st| st.extension),
+            d.status.as_ref().map(|st| st.mode),
+            d.status.as_ref().map(|st| st.build.clone()),
+        )
     };
+    control_center::sync_tray_mode(mode);
+    let app_build = hush_core::product::running_build();
+    let outdated = connected && service_build.as_deref().is_some_and(|b| about::service_outdated(app_build, b));
     // Waiting connections open the alert window.
     use_effect(move || {
         if pending > 0 {
@@ -195,13 +257,26 @@ fn App() -> Element {
                 {nav(Page::Profiles, "Profiles", 0)}
                 {nav(Page::Settings, "Settings", 0)}
                 {nav(Page::Setup, "Setup", usize::from(setup_needed))}
+                {nav(Page::About, "About Hush", usize::from(outdated))}
                 div { class: if connected { "conn ok" } else { "conn bad" },
                     if connected { "Connected" } else { "Not connected" }
+                }
+                div { class: "version", title: "About Hush", onclick: move |_| page.set(Page::About),
+                    {format!("Version {} · build {}", app_build.version, app_build.build)}
                 }
             }
             main { class: "content",
                 if let (false, Some(e)) = (connected, error.as_ref()) {
                     div { class: "banner", "The Hush service is not reachable ({e}). See Setup." }
+                }
+                if outdated && page() != Page::About {
+                    div { class: "banner row",
+                        span { class: "grow", {format!("Hush {} is installed, but the background service is still running an older build. Restart it to finish updating.", app_build.version)} }
+                        button { class: "btn primary", onclick: move |_| match crate::setup::restart_daemon_with_admin() {
+                            Ok(()) => menu.toast("Background service restarted"),
+                            Err(e) => menu.toast(format!("Restart failed: {e}")),
+                        }, "Restart service" }
+                    }
                 }
                 match page() {
                     Page::Security => rsx! { security::Security {} },
@@ -213,9 +288,11 @@ fn App() -> Element {
                     Page::Profiles => rsx! { profiles::Profiles {} },
                     Page::Settings => rsx! { settings::Settings {} },
                     Page::Setup => setup_view(),
+                    Page::About => rsx! { about::About {} },
                 }
             }
         }
+        menu::MenuLayer {}
     }
 }
 

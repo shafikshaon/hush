@@ -86,3 +86,17 @@ button.small { padding: 2px 8px; font-size: 12px; }
 .stats-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 10px; }
 .card .row + .row { margin-top: 8px; }
 .site-group .domain { padding-left: 18px; }
+.version { font-size: 10px; color: var(--muted); padding: 0 10px 2px; cursor: pointer; }
+.version:hover { color: var(--text); }
+.menu-bg { position: fixed; inset: 0; z-index: 50; }
+.menu { position: fixed; min-width: 200px; max-width: 260px; background: color-mix(in srgb, var(--panel) 92%, transparent); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--line); border-radius: 8px; padding: 5px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+.menu-item { padding: 4px 10px; border-radius: 5px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu-item:hover { background: var(--accent); color: white; }
+.menu-item.danger { color: var(--deny); } .menu-item.danger:hover { background: var(--deny); color: white; }
+.menu-sep { height: 1px; background: var(--line); margin: 4px 6px; }
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: color-mix(in srgb, var(--text) 85%, transparent); color: var(--bg);
+  padding: 7px 14px; border-radius: 8px; z-index: 60; font-size: 12px; pointer-events: none; }
+.about-head { display: flex; gap: 18px; align-items: center; margin-bottom: 16px; }
+.about-head img { border-radius: 20px; }
+[data-menu] { cursor: context-menu; }

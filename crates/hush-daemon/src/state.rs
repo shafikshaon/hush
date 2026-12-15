@@ -845,7 +845,8 @@ impl Daemon {
     /// Current status.
     pub fn status(&self) -> Status {
         Status {
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: hush_core::product::running_build().version.clone(),
+            build: hush_core::product::running_build().build.clone(),
             extension: if self.ext_connected { ExtensionState::Connected } else { ExtensionState::Disconnected },
             mode: self.settings.mode,
             profile: self.settings.profile,

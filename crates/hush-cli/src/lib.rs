@@ -314,7 +314,16 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             if json {
                 print_json(&s)?;
             } else {
-                println!("Hush {}  extension: {:?}  mode: {:?}  profile: {:?}", s.version, s.extension, s.mode, s.profile.map(|p| p.0));
+                let me = hush_core::product::running_build();
+                println!(
+                    "Hush {} (build {})  service build: {}  extension: {:?}  mode: {:?}  profile: {:?}",
+                    me.version,
+                    me.build,
+                    if s.build.is_empty() { "older than 0.3" } else { &s.build },
+                    s.extension,
+                    s.mode,
+                    s.profile.map(|p| p.0)
+                );
                 println!(
                     "{} rules, {} blocklist entries, {} alerts waiting, encrypted DNS {}",
                     s.active_rules,

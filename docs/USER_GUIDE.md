@@ -75,6 +75,12 @@ Lists deny outgoing connections for every app.
 
 You can add your own lists by URL (hosts, domain, address, adblock or `.lsrules` format), or type one. A rule you create for the same server overrides a list.
 
+## Menus and versions
+
+- **Right-click** any row for its actions. That covers a connection in the Network Monitor, a DNS lookup, a rule, an alert or a blocklist. Actions include allow or deny the server or its whole domain, timed rules, block for every app, show only this, and copy.
+- **Right-click the menu bar icon** to open Hush, switch mode, or open the Security Checkup or About. **Quit Hush** is there too. Protection keeps running after you quit: the service and extension do the filtering.
+- **About Hush** (sidebar, or the version line at the bottom of the sidebar) shows the version and build of the app, background service and network extension. It also has what's new, where your data lives, and credits. If an update leaves the service on an older build, a banner offers **Restart service**.
+
 ## Security Checkup
 
 The first page lists every protection, green, amber or red, with a fix button. **Turn on all protections** switches on everything Hush can.
