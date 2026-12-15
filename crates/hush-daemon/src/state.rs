@@ -333,6 +333,8 @@ impl Daemon {
             Effect::ToExt(DaemonToExt::Config { mode: self.settings.mode, fail_open: self.settings.fail_open }),
             Effect::ToExt(DaemonToExt::Dns(self.settings.dns.clone())),
             Effect::Event(Event::Status(Box::new(self.status()))),
+            // Pages that show settings reload on this.
+            Effect::Event(Event::RulesChanged),
         ]
     }
 

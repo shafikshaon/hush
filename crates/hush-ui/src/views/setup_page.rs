@@ -77,6 +77,21 @@ pub fn Setup() -> Element {
                 }
             }
         }
+        if s.data().connected {
+            div { class: "card row",
+                div { class: "grow small",
+                    b { "Restart the background service" }
+                    div { class: "muted", "Needed once after updating from a build older than 10 December 2026; later builds restart themselves." }
+                }
+                button { class: "btn",
+                    onclick: move |_| match setup::restart_daemon_with_admin() {
+                        Ok(()) => log.write().push("daemon: restarted".into()),
+                        Err(e) => log.write().push(format!("daemon: {e}")),
+                    },
+                    "Restart"
+                }
+            }
+        }
         div { class: "card row",
             div { class: "grow",
                 b { "Network extension" }

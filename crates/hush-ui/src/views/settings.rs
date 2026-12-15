@@ -57,13 +57,18 @@ pub fn Settings() -> Element {
     };
     let (settings, groups) = data.read().clone().unwrap_or_default();
     let Some(st) = settings else { return rsx! { h1 { "Settings" } p { class: "muted", "Connecting…" } } };
+    // Each control changes one field of the latest settings.
     let set = {
-        let call = call.clone();
-        let base = st.clone();
+        let s = s.clone();
         move |f: Box<dyn Fn(&mut hush_core::Settings)>| {
-            let mut st = base.clone();
-            f(&mut st);
-            call(Request::SetSettings(Box::new(st)));
+            let s = s.clone();
+            spawn(async move {
+                let Response::Settings(mut latest) = s.call(Request::GetSettings).await else { return };
+                f(&mut latest);
+                if let Response::Error(e) = s.call(Request::SetSettings(latest)).await {
+                    note.set(Some(e));
+                }
+            });
         }
     };
     let mut prefs = use_signal(crate::prefs::load);

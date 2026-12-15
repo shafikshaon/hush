@@ -180,13 +180,15 @@ pub fn set_filter_enabled(enabled: bool, tx: Sender<SetupEvent>) {
                 let _ = tx.send(SetupEvent::FilterFailed(e));
                 return;
             }
-            if m.providerConfiguration().is_none() {
-                let conf = NEFilterProviderConfiguration::new();
-                conf.setFilterSockets(true);
-                conf.setFilterPackets(false);
-                conf.setFilterDataProviderBundleIdentifier(Some(&NSString::from_str(EXTENSION_ID)));
-                m.setProviderConfiguration(Some(&conf));
-            }
+            // Always write a fresh provider configuration: macOS pins the saved
+            // configuration to the signing certificate of the extension at save
+            // time, and a build signed differently (development vs Developer ID)
+            // would otherwise never be started.
+            let conf = NEFilterProviderConfiguration::new();
+            conf.setFilterSockets(true);
+            conf.setFilterPackets(false);
+            conf.setFilterDataProviderBundleIdentifier(Some(&NSString::from_str(EXTENSION_ID)));
+            m.setProviderConfiguration(Some(&conf));
             m.setLocalizedDescription(Some(&NSString::from_str("Hush")));
             m.setEnabled(enabled);
             let tx2 = tx.clone();
@@ -229,12 +231,11 @@ pub fn set_dns_proxy_enabled(enabled: bool, tx: Sender<SetupEvent>) {
                 let _ = tx.send(SetupEvent::DnsProxyFailed(e));
                 return;
             }
-            if m.providerProtocol().is_none() {
-                let proto = NEDNSProxyProviderProtocol::new();
-                proto.setProviderBundleIdentifier(Some(&NSString::from_str(EXTENSION_ID)));
-                proto.setServerAddress(Some(&NSString::from_str("Hush")));
-                m.setProviderProtocol(Some(&proto));
-            }
+            // Fresh every time, for the same reason as the filter configuration.
+            let proto = NEDNSProxyProviderProtocol::new();
+            proto.setProviderBundleIdentifier(Some(&NSString::from_str(EXTENSION_ID)));
+            proto.setServerAddress(Some(&NSString::from_str("Hush")));
+            m.setProviderProtocol(Some(&proto));
             m.setLocalizedDescription(Some(&NSString::from_str("Hush encrypted DNS")));
             m.setEnabled(enabled);
             let tx2 = tx.clone();
@@ -247,6 +248,64 @@ pub fn set_dns_proxy_enabled(enabled: bool, tx: Sender<SetupEvent>) {
             m.saveToPreferencesWithCompletionHandler(&save);
         });
         manager.loadFromPreferencesWithCompletionHandler(&load);
+    }
+}
+
+/// Reads whether the DNS proxy is enabled.
+pub fn dns_proxy_enabled(tx: Sender<SetupEvent>) {
+    // SAFETY: as in `set_filter_enabled`.
+    unsafe {
+        let manager = NEDNSProxyManager::sharedManager();
+        let m = manager.clone();
+        let load = RcBlock::new(move |err: *mut NSError| {
+            let _ = tx.send(match ns_error(err) {
+                Some(e) => SetupEvent::DnsProxyFailed(e),
+                None => SetupEvent::DnsProxy(m.providerProtocol().is_some() && m.isEnabled()),
+            });
+        });
+        manager.loadFromPreferencesWithCompletionHandler(&load);
+    }
+}
+
+/// Re-saves the filter and DNS proxy configurations that are switched on, so
+/// they match the extension in this app bundle. Called at every launch: an app
+/// update signed with another certificate would otherwise leave them pointing
+/// at an extension macOS refuses to start.
+pub fn refresh_configurations(tx: Sender<SetupEvent>) {
+    // SAFETY: as in `set_filter_enabled`.
+    unsafe {
+        let filter = NEFilterManager::sharedManager();
+        let f = filter.clone();
+        let tx_f = tx.clone();
+        let load = RcBlock::new(move |err: *mut NSError| {
+            if err.is_null() && f.providerConfiguration().is_some() && f.isEnabled() {
+                set_filter_enabled(true, tx_f.clone());
+            }
+        });
+        filter.loadFromPreferencesWithCompletionHandler(&load);
+        let dns = NEDNSProxyManager::sharedManager();
+        let d = dns.clone();
+        let load = RcBlock::new(move |err: *mut NSError| {
+            if err.is_null() && d.providerProtocol().is_some() && d.isEnabled() {
+                set_dns_proxy_enabled(true, tx.clone());
+            }
+        });
+        dns.loadFromPreferencesWithCompletionHandler(&load);
+    }
+}
+
+/// Restarts the background service (asks for an administrator password).
+pub fn restart_daemon_with_admin() -> Result<(), String> {
+    let label = hush_core::product::DAEMON_LABEL;
+    let script = format!(
+        "do shell script \"/bin/launchctl kickstart -k system/{label}\" with administrator privileges with prompt \"Hush needs to restart its background service.\""
+    );
+    let out = std::process::Command::new("/usr/bin/osascript").arg("-e").arg(&script).output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        Err(if err.contains("-128") { "cancelled".into() } else { err })
     }
 }
 

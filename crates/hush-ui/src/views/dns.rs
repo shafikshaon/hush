@@ -1,7 +1,7 @@
 //! Encrypted DNS settings, resolver health and the lookup log.
 
 use dioxus::prelude::*;
-use hush_core::{Resolver, Settings};
+use hush_core::Resolver;
 use hush_ipc::{DnsQuery, DnsRecord, Request, Response};
 
 use super::use_store;
@@ -41,17 +41,35 @@ pub fn Dns() -> Element {
     let resolvers = s.data().status.as_ref().map(|st| st.resolvers.clone()).unwrap_or_default();
     let live: Vec<DnsRecord> = s.data().dns.iter().rev().take(50).cloned().collect();
     let presets = Resolver::presets();
-    let save = {
+    // Each control changes one field of the latest settings, so two quick
+    // changes can never undo each other.
+    let update = {
         let s = s.clone();
-        move |st: Settings| {
+        move |f: Box<dyn FnOnce(&mut hush_core::DnsSettings) + Send>| {
             let s = s.clone();
             spawn(async move {
-                if let Response::Error(e) = s.call(Request::SetSettings(Box::new(st))).await {
+                let Response::Settings(mut st) = s.call(Request::GetSettings).await else { return };
+                f(&mut st.dns);
+                if let Response::Error(e) = s.call(Request::SetSettings(st)).await {
                     note.set(Some(e));
                 }
             });
         }
     };
+    // Whether macOS actually has the DNS proxy switched on.
+    let mut proxy_on = use_signal(|| None::<bool>);
+    #[cfg(target_os = "macos")]
+    use_future(move || async move {
+        loop {
+            let (tx, rx) = std::sync::mpsc::channel();
+            crate::setup::dns_proxy_enabled(tx);
+            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+            if let Ok(crate::setup::SetupEvent::DnsProxy(on)) = rx.try_recv() {
+                proxy_on.set(Some(on));
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        }
+    });
     let Some(Some(st)) = settings.read().clone() else { return rsx! { h1 { "DNS" } p { class: "muted", "Connecting…" } } };
     let mut rows = live;
     if !search().is_empty() || rows.is_empty() {
@@ -67,35 +85,47 @@ pub fn Dns() -> Element {
                     div { class: "muted small", "Sends every DNS lookup of this Mac to the resolver below over an encrypted connection. Names your VPN or company network handles itself keep using that network's resolver." }
                 }
                 input { r#type: "checkbox", checked: st.dns.enabled, onchange: {
-                    let save = save.clone(); let st = st.clone();
+                    let update = update.clone();
                     move |e: FormEvent| {
-                        let mut st = st.clone();
-                        st.dns.enabled = e.checked();
+                        let on = e.checked();
                         #[cfg(target_os = "macos")]
                         {
                             let (tx, rx) = std::sync::mpsc::channel();
-                            crate::setup::set_dns_proxy_enabled(st.dns.enabled, tx);
+                            crate::setup::set_dns_proxy_enabled(on, tx);
                             spawn(async move {
                                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-                                if let Ok(crate::setup::SetupEvent::DnsProxyFailed(e)) = rx.try_recv() { note.set(Some(e)); }
+                                match rx.try_recv() {
+                                    Ok(crate::setup::SetupEvent::DnsProxyFailed(e)) => note.set(Some(format!("macOS did not enable the DNS proxy: {e}"))),
+                                    Ok(crate::setup::SetupEvent::DnsProxy(v)) => proxy_on.set(Some(v)),
+                                    _ => {}
+                                }
                             });
                         }
-                        save(st);
+                        update(Box::new(move |d| d.enabled = on));
                     }
                 } }
             }
+            div { class: "small", style: "margin:6px 0",
+                match (st.dns.enabled, proxy_on()) {
+                    (true, Some(true)) => rsx! { span { class: "status-ok", "● Active: lookups go to {st.dns.primary.name}" } },
+                    (true, Some(false)) => rsx! { span { class: "status-bad", "● On in Hush, but the system DNS proxy is off. Turn the switch off and on, and allow the prompt." } },
+                    (false, Some(true)) => rsx! { span { class: "status-warn", "● The system DNS proxy is on, but encrypted DNS is off: lookups pass through unchanged." } },
+                    (false, _) => rsx! { span { class: "muted", "● Off: lookups use your network's resolver." } },
+                    (true, None) => rsx! { span { class: "muted", "Checking…" } },
+                }
+            }
             div { class: "form",
                 label { "Resolver" }
-                select { onchange: { let save = save.clone(); let st = st.clone(); let presets = presets.clone(); move |e: FormEvent| { let mut st = st.clone(); if let Some(r) = presets.iter().find(|r| r.name == e.value()) { st.dns.primary = r.clone(); save(st); } } },
+                select { onchange: { let update = update.clone(); let presets = presets.clone(); move |e: FormEvent| { if let Some(r) = presets.iter().find(|r| r.name == e.value()).cloned() { update(Box::new(move |d| d.primary = r)); } } },
                     for r in presets.clone() { option { value: "{r.name}", selected: r.name == st.dns.primary.name, "{r.name}" } }
                 }
                 label { "Fallback" }
-                select { onchange: { let save = save.clone(); let st = st.clone(); let presets = presets.clone(); move |e: FormEvent| { let mut st = st.clone(); st.dns.fallback = presets.iter().find(|r| r.name == e.value()).cloned(); save(st); } },
+                select { onchange: { let update = update.clone(); let presets = presets.clone(); move |e: FormEvent| { let f = presets.iter().find(|r| r.name == e.value()).cloned(); update(Box::new(move |d| d.fallback = f)); } },
                     option { value: "", selected: st.dns.fallback.is_none(), "None" }
                     for r in presets.clone() { option { value: "{r.name}", selected: st.dns.fallback.as_ref().is_some_and(|f| f.name == r.name), "{r.name}" } }
                 }
                 label { "If both fail" }
-                label { input { r#type: "checkbox", checked: st.dns.use_system_when_unavailable, onchange: { let save = save.clone(); let st = st.clone(); move |e: FormEvent| { let mut st = st.clone(); st.dns.use_system_when_unavailable = e.checked(); save(st); } } } " use the network's own resolver (needed for hotel and airport sign-in pages)" }
+                label { input { r#type: "checkbox", checked: st.dns.use_system_when_unavailable, onchange: { let update = update.clone(); move |e: FormEvent| { let on = e.checked(); update(Box::new(move |d| d.use_system_when_unavailable = on)); } } } " use the network's own resolver (needed for hotel and airport sign-in pages)" }
             }
         }
         if !resolvers.is_empty() {

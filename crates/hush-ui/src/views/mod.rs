@@ -132,7 +132,8 @@ fn App() -> Element {
     #[cfg(target_os = "macos")]
     use_hook(|| {
         let (tx, _rx) = std::sync::mpsc::channel();
-        crate::setup::activate_extension(tx);
+        crate::setup::activate_extension(tx.clone());
+        crate::setup::refresh_configurations(tx);
     });
     let mut page = use_signal(|| Page::Monitor);
     let (connected, error, pending, ext) = {

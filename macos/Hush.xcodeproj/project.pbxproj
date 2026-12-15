@@ -113,10 +113,10 @@
 		92B4EF92CBFB9C9866524A01 /* Embed Dependencies */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 6;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
 			files = (
-				A5E29FCAE0CDA511088C6779 /* hushd in Embed Dependencies */,
+				8BB61FBB011D9A204C753EC6 /* hush-cli in Embed Dependencies */,
 			);
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -124,10 +124,10 @@
 		E556C102FFDB80BB9DF99EC9 /* Embed Dependencies */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = Contents/Helpers;
-			dstSubfolderSpec = 1;
+			dstPath = "";
+			dstSubfolderSpec = 6;
 			files = (
-				8BB61FBB011D9A204C753EC6 /* hush-cli in Embed Dependencies */,
+				A5E29FCAE0CDA511088C6779 /* hushd in Embed Dependencies */,
 			);
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -560,7 +560,7 @@
 				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
-				NE_SUFFIX = "-systemextension";
+				NE_SUFFIX = "";
 				ONLY_ACTIVE_ARCH = NO;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				RUST_LIB_DIR = "$(PROJECT_DIR)/../target/universal/release";
