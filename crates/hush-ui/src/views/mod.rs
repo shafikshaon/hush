@@ -93,6 +93,49 @@ pub(crate) fn command(c: Command) {
     });
 }
 
+/// Whether macOS has Hush's content filter switched on (None until known).
+#[derive(Clone, Copy)]
+pub(crate) struct FilterState(pub Signal<Option<bool>>);
+
+/// Reads the content filter's state from macOS.
+#[cfg(target_os = "macos")]
+pub(crate) async fn read_filter_state() -> Option<bool> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::setup::filter_enabled(tx);
+    for _ in 0..20 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        if let Ok(crate::setup::SetupEvent::Filter(on)) = rx.try_recv() {
+            return Some(on);
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) async fn read_filter_state() -> Option<bool> {
+    Some(true)
+}
+
+/// Turns the content filter on and re-reads its state.
+pub(crate) fn turn_filter_on(state: FilterState, menu: menu::Menu) {
+    #[cfg(target_os = "macos")]
+    {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        crate::setup::set_filter_enabled(true, tx);
+    }
+    spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        let on = read_filter_state().await;
+        let mut sig = state.0;
+        sig.set(on);
+        if on == Some(true) {
+            menu.toast("Firewall turned on");
+        } else {
+            menu.toast("macOS did not turn the firewall on: see Setup");
+        }
+    });
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Page {
     Security,
@@ -187,6 +230,17 @@ fn App() -> Element {
         crate::setup::refresh_configurations(tx);
     });
     let menu = menu::provide();
+    let filter = use_context_provider(|| FilterState(Signal::new(None)));
+    use_future(move || async move {
+        loop {
+            let on = read_filter_state().await;
+            if on.is_some() && *filter.0.peek() != on {
+                let mut sig = filter.0;
+                sig.set(on);
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    });
     let mut page = use_signal(|| Page::Security);
     // Commands from the menu bar menu.
     {
@@ -268,6 +322,12 @@ fn App() -> Element {
             main { class: "content",
                 if let (false, Some(e)) = (connected, error.as_ref()) {
                     div { class: "banner", "The Hush service is not reachable ({e}). See Setup." }
+                }
+                if (filter.0)() == Some(false) {
+                    div { class: "banner bad row",
+                        span { class: "grow", b { "Firewall is off. " } "macOS has Hush's content filter switched off, so connections are not checked against your rules (DNS protection still works)." }
+                        button { class: "btn primary", onclick: move |_| turn_filter_on(filter, menu), "Turn on" }
+                    }
                 }
                 if outdated && page() != Page::About {
                     div { class: "banner row",

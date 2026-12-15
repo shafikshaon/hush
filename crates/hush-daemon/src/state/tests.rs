@@ -520,3 +520,23 @@ fn unencrypted_block_spares_local_devices_and_trusted_apps() {
     assert_eq!(c(&warp_app, "162.159.1.1", 80, None), Some(Action::Allow), "trusted app keeps port 80");
     assert_eq!(c(safari, "1.1.1.1", 443, None), Some(Action::Deny), "others do not");
 }
+
+#[test]
+fn a_finished_download_keeps_changes_made_meanwhile() {
+    let mut r = rig();
+    let d = &mut r.d;
+    let mut list = hush_blocklists::catalog().remove(0);
+    list.enabled = false;
+    let Response::Blocklist(list) = d.handle_request(Request::PutBlocklist(list), 0).0 else { panic!() };
+    // A download starts from this snapshot; meanwhile the user turns the list on.
+    let snapshot = list.clone();
+    let mut on = list.clone();
+    on.enabled = true;
+    d.handle_request(Request::PutBlocklist(on), 0);
+    d.list_refreshed(snapshot, Err("timeout".into()));
+    let Response::Blocklists(now) = d.handle_request(Request::ListBlocklists, 0).0 else { panic!() };
+    let live = now.iter().find(|x| x.id == list.id).unwrap();
+    assert_eq!((live.enabled, live.error.as_deref()), (true, Some("timeout")));
+    let saved = d.store.blocklists().unwrap().into_iter().find(|x| x.id == list.id).unwrap();
+    assert!(saved.enabled, "the stale snapshot must not be saved over the user's change");
+}

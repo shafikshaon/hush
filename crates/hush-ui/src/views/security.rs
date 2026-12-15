@@ -118,6 +118,74 @@ pub enum Fix {
     OpenWarp,
     /// Go to Setup.
     Setup,
+    /// Switch to Alert mode (only on request: it is the user's choice).
+    AlertMode,
+    /// Switch the content filter back on.
+    EnableFilter,
+}
+
+fn open_url(url: &str) {
+    let _ = std::process::Command::new("/usr/bin/open").arg(url).status();
+}
+
+/// Applies the settings part of `fixes` in one read-modify-write, then turns
+/// on the malware and phishing lists if filtering was requested and none is on.
+pub async fn apply_fixes(s: &crate::store::Store, fixes: &[Fix]) -> Result<(), String> {
+    if fixes.contains(&Fix::AlertMode)
+        && let Response::Error(e) = s.call(Request::SetMode(FilterMode::Alert)).await
+    {
+        return Err(e);
+    }
+    let settings_fixes = [Fix::EncryptDns, Fix::DnsFiltering, Fix::BypassProtection, Fix::BlockUnencrypted, Fix::Rebinding, Fix::TrustWarp];
+    if !fixes.iter().any(|f| settings_fixes.contains(f)) {
+        return Ok(());
+    }
+    let Response::Settings(mut st) = s.call(Request::GetSettings).await else { return Err("could not read settings".into()) };
+    apply_to_settings(&mut st, fixes);
+    let dns = st.dns.clone();
+    if let Response::Error(e) = s.call(Request::SetSettings(st)).await {
+        return Err(e);
+    }
+    #[cfg(target_os = "macos")]
+    if dns.needs_proxy() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        crate::setup::set_dns_proxy_enabled(true, tx);
+    }
+    if fixes.contains(&Fix::DnsFiltering)
+        && let Response::Blocklists(lists) = s.call(Request::ListBlocklists).await
+    {
+        for mut l in lists.into_iter().filter(|l| SAFETY_CATEGORIES.contains(&l.category.as_str()) && !l.enabled) {
+            l.enabled = true;
+            if let Response::Error(e) = s.call(Request::PutBlocklist(l)).await {
+                return Err(e);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// List categories that protect against attacks (as opposed to content choices).
+pub const SAFETY_CATEGORIES: [&str; 2] = ["Malware", "Phishing"];
+
+/// The settings changes for `fixes`.
+pub fn apply_to_settings(st: &mut Settings, fixes: &[Fix]) {
+    for f in fixes {
+        match f {
+            Fix::EncryptDns => st.dns.enabled = true,
+            Fix::DnsFiltering => st.dns.filtering = true,
+            Fix::BypassProtection => st.dns.block_bypass = true,
+            Fix::BlockUnencrypted => st.block_unencrypted = true,
+            Fix::Rebinding => st.dns.rebinding_protection = true,
+            Fix::TrustWarp => {
+                for k in warp_keys() {
+                    if !st.dns.trusted_apps.contains(&k) {
+                        st.dns.trusted_apps.push(k);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Builds the checkup from Hush's state and the system facts.
@@ -125,29 +193,33 @@ pub fn checks(
     st: &Settings,
     connected: bool,
     extension: Option<ExtensionState>,
+    filter_on: Option<bool>,
     proxy_on: Option<bool>,
     malware_lists_on: bool,
     facts: &SystemFacts,
 ) -> Vec<Check> {
     let mut out = Vec::new();
     let mut push = |level, title, detail: String, fix| out.push(Check { level, title, detail, fix });
-    let filtering = connected && extension == Some(ExtensionState::Connected);
-    push(
-        if filtering { Level::Good } else { Level::Bad },
-        "Firewall",
-        if filtering {
-            "Every connection on this Mac is checked against your rules.".into()
-        } else {
-            "Hush is not filtering: the service or the network extension is not running.".into()
-        },
-        (!filtering).then_some(Fix::Setup),
-    );
+    let running = connected && extension == Some(ExtensionState::Connected);
+    let (level, detail, fix) = match (running, filter_on) {
+        (true, Some(true)) => (Level::Good, "Every connection on this Mac is checked against your rules.", None),
+        (_, Some(false)) => (
+            Level::Bad,
+            "The content filter is switched off in macOS: connections are not checked against your rules.",
+            Some(Fix::EnableFilter),
+        ),
+        (false, _) => (Level::Bad, "Hush is not filtering: the service or the network extension is not running.", Some(Fix::Setup)),
+        (true, None) => (Level::Warn, "Checking whether macOS has the content filter on…", None),
+    };
+    push(level, "Firewall", detail.into(), fix);
     let (lvl, text) = match st.mode {
         FilterMode::Alert => (Level::Good, "New connections wait for your answer."),
         FilterMode::SilentDeny => (Level::Good, "New connections are blocked and listed for review."),
-        FilterMode::SilentAllow => (Level::Warn, "New connections are allowed without asking. Alert or Silent: deny is stricter."),
+        FilterMode::SilentAllow => {
+            (Level::Warn, "New connections are allowed without asking. Alert mode asks you about each new app and server.")
+        }
     };
-    push(lvl, "New connections", text.into(), None);
+    push(lvl, "New connections", text.into(), (st.mode == FilterMode::SilentAllow).then_some(Fix::AlertMode));
     let dns_active = st.dns.enabled && proxy_on == Some(true);
     push(
         if dns_active { Level::Good } else { Level::Bad },
@@ -173,7 +245,7 @@ pub fn checks(
             (true, false) => "DNS filtering is on, but no malware or phishing list is enabled (DNS Protection → Filtering).".into(),
             _ => "Lookups are not filtered: blocked categories only apply once a connection starts.".into(),
         },
-        (!st.dns.filtering).then_some(Fix::DnsFiltering),
+        (!(st.dns.filtering && malware_lists_on)).then_some(Fix::DnsFiltering),
     );
     push(
         if st.dns.block_bypass { Level::Good } else { Level::Warn },
@@ -250,6 +322,8 @@ pub fn Security() -> Element {
     let s = use_store();
     let mut facts = use_signal(SystemFacts::default);
     let mut proxy_on = use_signal(|| None::<bool>);
+    let filter = use_context::<super::FilterState>();
+    let menu = super::menu::use_menu();
     let mut note = use_signal(|| None::<String>);
     use_future(move || async move {
         loop {
@@ -287,57 +361,29 @@ pub fn Security() -> Element {
             }
         })
     };
+    // Applies fixes. Every settings change goes through one read-modify-write,
+    // so applying several at once cannot overwrite each other.
     let apply = {
         let s = s.clone();
-        move |fix: Fix| {
-            let s = s.clone();
-            match fix {
-                Fix::OpenFileVault => {
-                    let _ = std::process::Command::new("open")
-                        .arg("x-apple.systempreferences:com.apple.preference.security?FileVault")
-                        .status();
-                }
-                Fix::OpenFirewall => {
-                    let _ = std::process::Command::new("open")
-                        .arg("x-apple.systempreferences:com.apple.Network-Settings.extension?Firewall")
-                        .status();
-                }
-                Fix::OpenWarp => {
-                    let _ = std::process::Command::new("open").args(["-a", "Cloudflare WARP"]).status();
-                }
-                Fix::Setup => note.set(Some("Open Setup in the sidebar to install or restart Hush's components.".into())),
-                _ => {
-                    spawn(async move {
-                        let Response::Settings(mut st) = s.call(Request::GetSettings).await else { return };
-                        match fix {
-                            Fix::EncryptDns => st.dns.enabled = true,
-                            Fix::DnsFiltering => st.dns.filtering = true,
-                            Fix::BypassProtection => st.dns.block_bypass = true,
-                            Fix::BlockUnencrypted => st.block_unencrypted = true,
-                            Fix::Rebinding => st.dns.rebinding_protection = true,
-                            Fix::TrustWarp => {
-                                for k in warp_keys() {
-                                    if !st.dns.trusted_apps.contains(&k) {
-                                        st.dns.trusted_apps.push(k);
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                        let dns = st.dns.clone();
-                        if let Response::Error(e) = s.call(Request::SetSettings(st)).await {
-                            note.set(Some(e));
-                            return;
-                        }
-                        #[cfg(target_os = "macos")]
-                        if dns.needs_proxy() {
-                            let (tx, _rx) = std::sync::mpsc::channel();
-                            crate::setup::set_dns_proxy_enabled(true, tx);
-                        }
-                        let _ = dns;
-                    });
+        move |fixes: Vec<Fix>| {
+            for fix in &fixes {
+                match fix {
+                    Fix::OpenFileVault => open_url("x-apple.systempreferences:com.apple.preference.security?FileVault"),
+                    Fix::OpenFirewall => open_url("x-apple.systempreferences:com.apple.Network-Settings.extension?Firewall"),
+                    Fix::OpenWarp => {
+                        let _ = std::process::Command::new("/usr/bin/open").args(["-a", "Cloudflare WARP"]).status();
+                    }
+                    Fix::Setup => note.set(Some("Open Setup in the sidebar to install or restart Hush's components.".into())),
+                    Fix::EnableFilter => super::turn_filter_on(filter, menu),
+                    _ => {}
                 }
             }
+            let s = s.clone();
+            spawn(async move {
+                if let Err(e) = apply_fixes(&s, &fixes).await {
+                    note.set(Some(e));
+                }
+            });
         }
     };
     let Some((Some(st), lists)) = data.read().clone() else {
@@ -348,19 +394,19 @@ pub fn Security() -> Element {
         (d.connected, d.status.as_ref().map(|x| x.extension))
     };
     let malware_on = lists.iter().any(|l| l.enabled && matches!(l.category.as_str(), "Malware" | "Phishing"));
-    let list = checks(&st, connected, ext, proxy_on(), malware_on, &facts());
+    let list = checks(&st, connected, ext, (filter.0)(), proxy_on(), malware_on, &facts());
     let good = list.iter().filter(|c| c.level == Level::Good).count();
     let fixable: Vec<Fix> = list
         .iter()
         .filter(|c| c.level != Level::Good)
         .filter_map(|c| c.fix)
-        .filter(|f| !matches!(f, Fix::OpenFileVault | Fix::OpenFirewall | Fix::OpenWarp | Fix::Setup))
+        .filter(|f| !matches!(f, Fix::OpenFileVault | Fix::OpenFirewall | Fix::OpenWarp | Fix::Setup | Fix::AlertMode))
         .collect();
     rsx! {
         div { class: "row",
             h1 { class: "grow", "Security Checkup" }
             if !fixable.is_empty() {
-                button { class: "btn primary", onclick: { let mut apply = apply.clone(); move |_| for f in fixable.clone() { apply(f) } }, "Turn on all protections" }
+                button { class: "btn primary", onclick: { let mut apply = apply.clone(); move |_| apply(fixable.clone()) }, "Turn on all protections" }
             }
         }
         div { class: "card row",
@@ -373,10 +419,12 @@ pub fn Security() -> Element {
                 span { class: match c.level { Level::Good => "status-ok", Level::Warn => "status-warn", Level::Bad => "status-bad" }, match c.level { Level::Good => "●", Level::Warn => "●", Level::Bad => "●" } }
                 div { class: "grow", b { "{c.title}" } div { class: "muted small", "{c.detail}" } }
                 if let Some(f) = c.fix {
-                    button { class: "btn", onclick: { let mut apply = apply.clone(); move |_| apply(f) }, match f {
+                    button { class: "btn", onclick: { let mut apply = apply.clone(); move |_| apply(vec![f]) }, match f {
                         Fix::OpenFileVault | Fix::OpenFirewall => "Open Settings",
                         Fix::OpenWarp => "Open WARP",
                         Fix::TrustWarp => "Trust WARP",
+                        Fix::EnableFilter => "Turn on",
+                        Fix::AlertMode => "Use Alert mode",
                         Fix::Setup => "How to fix",
                         _ => "Turn on",
                     } }
@@ -419,7 +467,7 @@ mod tests {
     fn checkup_reflects_settings() {
         let mut st = Settings::default();
         let facts = SystemFacts { filevault: Some(true), macos_firewall: Some(false), tunnel: None, warp_installed: true };
-        let before = checks(&st, true, Some(ExtensionState::Connected), Some(false), false, &facts);
+        let before = checks(&st, true, Some(ExtensionState::Connected), Some(true), Some(false), false, &facts);
         assert!(before.iter().any(|c| c.title == "Encrypted DNS" && c.level == Level::Bad));
         assert!(!before.iter().any(|c| c.title == "Cloudflare WARP compatibility"), "only relevant once WARP could be blocked");
         st.dns.enabled = true;
@@ -427,12 +475,40 @@ mod tests {
         st.dns.block_bypass = true;
         st.block_unencrypted = true;
         st.dns.rebinding_protection = true;
-        let mid = checks(&st, true, Some(ExtensionState::Connected), Some(true), true, &facts);
+        let mid = checks(&st, true, Some(ExtensionState::Connected), Some(true), Some(true), true, &facts);
         let warp = mid.iter().find(|c| c.title == "Cloudflare WARP compatibility").unwrap();
         assert_eq!((warp.level, warp.fix), (Level::Bad, Some(Fix::TrustWarp)));
         st.dns.trusted_apps = warp_keys();
-        let after = checks(&st, true, Some(ExtensionState::Connected), Some(true), true, &facts);
+        let after = checks(&st, true, Some(ExtensionState::Connected), Some(true), Some(true), true, &facts);
         let bad: Vec<_> = after.iter().filter(|c| c.level == Level::Bad).map(|c| c.title).collect();
         assert!(bad.is_empty(), "{bad:?}");
+    }
+
+    #[test]
+    fn a_disabled_filter_is_a_failure_even_when_connected() {
+        let facts = SystemFacts::default();
+        let c = checks(&Settings::default(), true, Some(ExtensionState::Connected), Some(false), Some(true), true, &facts);
+        let fw = c.iter().find(|c| c.title == "Firewall").unwrap();
+        assert_eq!((fw.level, fw.fix), (Level::Bad, Some(Fix::EnableFilter)));
+    }
+
+    #[test]
+    fn all_fixes_apply_together() {
+        let mut st = Settings::default();
+        let all = [
+            Fix::EncryptDns,
+            Fix::DnsFiltering,
+            Fix::BypassProtection,
+            Fix::BlockUnencrypted,
+            Fix::Rebinding,
+            Fix::TrustWarp,
+            Fix::AlertMode,
+        ];
+        apply_to_settings(&mut st, &all);
+        assert!(st.dns.enabled && st.dns.filtering && st.dns.block_bypass && st.block_unencrypted && st.dns.rebinding_protection);
+        assert_eq!(st.dns.trusted_apps, warp_keys());
+        assert_eq!(st.mode, Settings::default().mode, "mode is changed by its own request, never by settings");
+        apply_to_settings(&mut st, &[Fix::TrustWarp]);
+        assert_eq!(st.dns.trusted_apps.len(), 2, "trusting twice adds nothing");
     }
 }

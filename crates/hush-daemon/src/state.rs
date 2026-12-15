@@ -1313,16 +1313,18 @@ impl Daemon {
         if !self.lists.iter().any(|l| l.id == info.id) {
             return Vec::new();
         }
-        if let Err(e) = self.store.put_blocklist(&mut info) {
-            tracing::error!(%e, "could not save blocklist state");
-        }
         if let Some(x) = self.lists.iter_mut().find(|l| l.id == info.id) {
-            // Keep the user's latest settings; take only the download state.
+            // Keep the user's latest settings (they may have changed during the
+            // download); take only the download state, and save that merge.
             x.etag = info.etag;
             x.last_modified = info.last_modified;
             x.last_update = info.last_update;
             x.entries = info.entries;
             x.error = info.error;
+            let mut merged = x.clone();
+            if let Err(e) = self.store.put_blocklist(&mut merged) {
+                tracing::error!(%e, "could not save blocklist state");
+            }
         }
         if changed { self.publish() } else { vec![Effect::Event(Event::RulesChanged)] }
     }

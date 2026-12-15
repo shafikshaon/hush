@@ -14,6 +14,7 @@ pub fn Setup() -> Element {
     let mut log = use_signal(Vec::<String>::new);
     let mut daemon = use_signal(setup::daemon_state);
     let mut filter = use_signal(|| None::<bool>);
+    let mut confirm_off = use_signal(|| false);
     let (tx, rx) = use_hook(|| {
         let (tx, rx) = mpsc::channel::<SetupEvent>();
         (tx, std::rc::Rc::new(rx))
@@ -113,7 +114,13 @@ pub fn Setup() -> Element {
                     None => "Checking…",
                 } }
             }
-            button { class: "btn", onclick: { let tx = tx.clone(); move |_| setup::set_filter_enabled(false, tx.clone()) }, "Turn off" }
+            if confirm_off() {
+                span { class: "small status-bad", "Connections will not be checked. Sure?" }
+                button { class: "btn", onclick: move |_| confirm_off.set(false), "Cancel" }
+                button { class: "btn deny", onclick: { let tx = tx.clone(); move |_| { confirm_off.set(false); setup::set_filter_enabled(false, tx.clone()); } }, "Turn off firewall" }
+            } else {
+                button { class: "btn", onclick: move |_| confirm_off.set(true), "Turn off" }
+            }
             button { class: "btn primary", onclick: { let tx = tx.clone(); move |_| setup::set_filter_enabled(true, tx.clone()) }, "Turn on" }
         }
         h2 { "Activity" }

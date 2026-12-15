@@ -108,7 +108,7 @@ enum SettingsCmd {
     /// Show settings.
     Get,
     /// Change one setting. Keys: fail-open, log-retention-days, traffic-retention-months,
-    /// sounds, auto-switch-profiles, approve-subscription-allows, dns.enabled, dns.primary,
+    /// sounds, auto-switch-profiles, approve-subscription-allows, block-unencrypted, dns.enabled, dns.filtering, dns.safe-search, dns.block-bypass, dns.rebinding-protection, dns.primary,
     /// dns.fallback (a preset name, or "none").
     Set {
         /// Key.
@@ -360,6 +360,11 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 "auto-switch-profiles" => s.auto_switch_profiles = parse_bool(&value)?,
                 "approve-subscription-allows" => s.approve_subscription_allows = parse_bool(&value)?,
                 "dns.enabled" => s.dns.enabled = parse_bool(&value)?,
+                "dns.filtering" => s.dns.filtering = parse_bool(&value)?,
+                "dns.safe-search" => s.dns.safe_search = parse_bool(&value)?,
+                "dns.block-bypass" => s.dns.block_bypass = parse_bool(&value)?,
+                "dns.rebinding-protection" => s.dns.rebinding_protection = parse_bool(&value)?,
+                "block-unencrypted" => s.block_unencrypted = parse_bool(&value)?,
                 "dns.primary" => s.dns.primary = preset(&value)?,
                 "dns.fallback" => s.dns.fallback = if value == "none" { None } else { Some(preset(&value)?) },
                 other => bail!("unknown setting {other:?}"),

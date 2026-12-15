@@ -12,6 +12,16 @@ const ICON: &[u8] = include_bytes!("../../assets/icon_128.png");
 /// What changed, newest first.
 pub const CHANGES: &[(&str, &[&str])] = &[
     (
+        "0.3.1",
+        &[
+            "Red banner whenever macOS has the firewall switched off, with a Turn on button; Security Checkup checks the real filter state",
+            "Turning the firewall off in Setup asks for confirmation",
+            "\"Turn on all protections\" applies every change at once (some were lost before) and turns on the malware and phishing lists",
+            "A finished blocklist download no longer overwrites list changes made meanwhile",
+            "Use Alert mode button in the Security Checkup",
+        ],
+    ),
+    (
         "0.3.0",
         &[
             "About page, version display, and a warning when the background service runs an older build",
