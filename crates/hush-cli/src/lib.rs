@@ -28,6 +28,11 @@ struct Cli {
 enum Cmd {
     /// Daemon and extension status.
     Status,
+    /// What the service watches: startup, ports, devices, sensors, budgets, away.
+    Watch {
+        /// startup | ports | devices | sensors | budgets | away
+        what: String,
+    },
     /// Internal counters.
     Metrics,
     /// Read or change settings.
@@ -313,6 +318,51 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Client::connect(&path, ClientKind::Cli).await.with_context(|| format!("cannot reach the Hush daemon at {}", path.display()))?;
     let json = cli.json;
     match cli.cmd {
+        Cmd::Watch { what } => {
+            let req = match what.as_str() {
+                "startup" => Request::StartupItems,
+                "ports" => Request::ListeningPorts,
+                "devices" => Request::Devices,
+                "sensors" => Request::SensorLog(0),
+                "budgets" => Request::BudgetUsage,
+                "away" => Request::AwaySummary,
+                other => bail!("unknown: {other} (startup, ports, devices, sensors, budgets, away)"),
+            };
+            let resp = call(&c, req).await?;
+            if json {
+                print_json(&resp)?;
+            } else {
+                match resp {
+                    Response::StartupItems(items) => {
+                        for i in items {
+                            println!("{:<34} {}  →  {}", i.kind, i.path, i.program);
+                        }
+                    }
+                    Response::ListeningPorts(ports) => {
+                        for p in ports {
+                            println!("{:<6} {:<28} {} {}:{}", if p.exposed { "OPEN" } else { "local" }, p.command, p.protocol, p.address, p.port);
+                        }
+                    }
+                    Response::Devices(devs) => {
+                        for d in devs {
+                            println!("{:<16} {}  {:<24} {}", d.ip, d.mac, d.name.unwrap_or_default(), d.vendor.unwrap_or_default());
+                        }
+                    }
+                    Response::SensorLog(log) => {
+                        for u in log {
+                            println!("{} {:<17} {} {}", hush_core::time::format_utc(u.start), u.sensor, u.app, u.end.map_or("in use".into(), |e| format!("{} s", e - u.start)));
+                        }
+                    }
+                    Response::BudgetUsage(b) => {
+                        for (n, used, limit) in b {
+                            println!("{n}: {used} of {limit} minutes");
+                        }
+                    }
+                    Response::AwaySummary(a) => println!("{a:?}"),
+                    other => println!("{other:?}"),
+                }
+            }
+        }
         Cmd::Status => {
             let Response::Status(s) = call(&c, Request::Status).await? else { bail!("unexpected answer") };
             if json {
