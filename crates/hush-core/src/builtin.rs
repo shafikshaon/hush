@@ -45,6 +45,10 @@ pub mod ids {
     pub const BUDGET_FIRST: u64 = u64::MAX - 700;
     /// Last time-budget rule.
     pub const BUDGET_LAST: u64 = u64::MAX - 799;
+    /// Metered network: macOS's background downloads.
+    pub const METERED_APPLE: u64 = u64::MAX - 800;
+    /// Metered network: other apps' background sync.
+    pub const METERED_APPS: u64 = u64::MAX - 801;
 }
 
 /// What a built-in rule is, for "why was this blocked?".
@@ -60,6 +64,7 @@ pub fn builtin_name(id: u64) -> Option<&'static str> {
         x if (ids::LOCK_LAST..ids::LOCK_DENY).contains(&x) => "Lockdown exemption",
         x if (ids::SCHEDULE_LAST..=ids::SCHEDULE_FIRST).contains(&x) => "Schedule",
         x if (ids::BUDGET_LAST..=ids::BUDGET_FIRST).contains(&x) => "Daily time budget used up",
+        ids::METERED_APPLE | ids::METERED_APPS => "Metered network: background downloads paused",
         _ => return None,
     })
 }

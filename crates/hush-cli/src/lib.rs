@@ -340,7 +340,14 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     }
                     Response::ListeningPorts(ports) => {
                         for p in ports {
-                            println!("{:<6} {:<28} {} {}:{}", if p.exposed { "OPEN" } else { "local" }, p.command, p.protocol, p.address, p.port);
+                            println!(
+                                "{:<6} {:<28} {} {}:{}",
+                                if p.exposed { "OPEN" } else { "local" },
+                                p.command,
+                                p.protocol,
+                                p.address,
+                                p.port
+                            );
                         }
                     }
                     Response::Devices(devs) => {
@@ -350,7 +357,13 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     }
                     Response::SensorLog(log) => {
                         for u in log {
-                            println!("{} {:<17} {} {}", hush_core::time::format_utc(u.start), u.sensor, u.app, u.end.map_or("in use".into(), |e| format!("{} s", e - u.start)));
+                            println!(
+                                "{} {:<17} {} {}",
+                                hush_core::time::format_utc(u.start),
+                                u.sensor,
+                                u.app,
+                                u.end.map_or("in use".into(), |e| format!("{} s", e - u.start))
+                            );
                         }
                     }
                     Response::BudgetUsage(b) => {

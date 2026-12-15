@@ -12,6 +12,15 @@ const ICON: &[u8] = include_bytes!("../../assets/icon_128.png");
 /// What changed, newest first.
 pub const CHANGES: &[(&str, &[&str])] = &[
     (
+        "0.6.0",
+        &[
+            "Daily self-check that notifies only when something gets worse; simple view; search everything; export the logs as CSV or JSON",
+            "Network checks: sign-in pages (the kill switch steps aside until you are online) and HTTPS interception warnings",
+            "Metered networks: background downloads pause on your iPhone hotspot or networks you mark",
+            "Threat-intelligence blocklist (HaGeZi TIF); Hush's own service is never filtered",
+        ],
+    ),
+    (
         "0.5.0",
         &[
             "Threat Watch: fake-site (lookalike) blocking, startup item monitor, programs open to the network with scan blocking, camera/microphone/screen log",

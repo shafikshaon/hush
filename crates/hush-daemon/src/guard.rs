@@ -243,6 +243,36 @@ pub fn budget_rules(s: &Settings, exhausted: &[usize]) -> Vec<Rule> {
         .collect()
 }
 
+/// macOS's background downloads (updates, iCloud sync, Time Machine).
+pub const BACKGROUND_APPLE_GROUP: GroupId = GroupId(4);
+/// Other apps' background sync and updaters.
+pub const BACKGROUND_APPS_GROUP: GroupId = GroupId(5);
+/// The address every iPhone Personal Hotspot gives itself.
+pub const IPHONE_HOTSPOT: std::net::Ipv4Addr = std::net::Ipv4Addr::new(172, 20, 10, 1);
+
+/// Whether the current network is metered: listed by you, or an iPhone hotspot.
+pub fn metered_network(s: &Settings, sit: &Situation, local: &[hush_core::net::IpNet]) -> bool {
+    s.pause_on_metered
+        && (sit.ssid.as_ref().is_some_and(|n| s.metered_networks.contains(n))
+            || local.iter().any(|n| n.contains(std::net::IpAddr::V4(IPHONE_HOTSPOT))))
+}
+
+/// Rules that pause background downloads while metered (high priority).
+pub fn metered_rules(active: bool) -> Vec<Rule> {
+    if !active {
+        return Vec::new();
+    }
+    [(ids::METERED_APPLE, BACKGROUND_APPLE_GROUP), (ids::METERED_APPS, BACKGROUND_APPS_GROUP)]
+        .into_iter()
+        .map(|(id, g)| {
+            let mut r = Rule::new(id, Action::Deny, RemoteMatcher::Any);
+            r.priority = Priority::High;
+            r.process = ProcessMatcher::Group(g);
+            r
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use hush_core::{CodeId, Connection, Direction, Engine, KillSwitch, ProcessKey, RuleMeta, RuleOrigin, RuleSet};
@@ -514,6 +544,74 @@ mod tests {
         let e = build(budget_rules(&s, &[0]));
         assert_eq!(decide(&e, &chrome, "1.2.3.4", Some("i.ytimg.com")), Some(Action::Deny));
         assert!(expand_domains(&["YouTube.com".into(), "example.org".into()]).contains(&"googlevideo.com".to_owned()));
+    }
+
+    #[test]
+    fn metered_networks_pause_background_downloads() {
+        let mut s = Settings { metered_networks: vec!["Phone".into()], ..Settings::default() };
+        let hotspot: hush_core::net::IpNet = "172.20.10.0/28".parse().unwrap();
+        let home: hush_core::net::IpNet = "192.168.1.0/24".parse().unwrap();
+        let at = |ssid: &str| Situation { ssid: Some(ssid.into()), ..sit(0) };
+        assert!(metered_network(&s, &at("Phone"), &[home]), "listed by name");
+        assert!(metered_network(&s, &at("Anything"), &[hotspot]), "iPhone hotspot by its address");
+        assert!(!metered_network(&s, &at("Home"), &[home]));
+        s.pause_on_metered = false;
+        assert!(!metered_network(&s, &at("Phone"), &[hotspot]), "can be switched off");
+        let bird = ProcessIdentity {
+            path: "/System/Library/PrivateFrameworks/iCloudDriveCore.framework/Versions/A/Support/bird".into(),
+            code_id: Some(CodeId { team: None, signing_id: "com.apple.bird".into() }),
+            uid: 501,
+            is_system: false,
+        };
+        let dropbox = ProcessIdentity {
+            path: "/Applications/Dropbox.app/Contents/MacOS/Dropbox".into(),
+            code_id: Some(CodeId { team: Some("G7HH3F8CAK".into()), signing_id: "com.getdropbox.dropbox".into() }),
+            uid: 501,
+            is_system: false,
+        };
+        let safari = ProcessIdentity {
+            path: "/Applications/Safari.app/Contents/MacOS/Safari".into(),
+            code_id: Some(CodeId { team: None, signing_id: "com.apple.Safari".into() }),
+            uid: 501,
+            is_system: false,
+        };
+        let mut allow_bird = Rule::new(1, Action::Allow, RemoteMatcher::Any);
+        allow_bird.process = ProcessMatcher::Key(ProcessKey::Code(bird.code_id.clone().unwrap()));
+        let mut rules = vec![allow_bird];
+        rules.extend(metered_rules(true));
+        let set = RuleSet {
+            rules,
+            app_groups: vec![
+                hush_core::AppGroup {
+                    id: BACKGROUND_APPLE_GROUP,
+                    members: hush_core::GroupMembers::Keys(vec![ProcessKey::Code(bird.code_id.clone().unwrap())]),
+                },
+                hush_core::AppGroup {
+                    id: BACKGROUND_APPS_GROUP,
+                    members: hush_core::GroupMembers::PathsContaining(vec!["/Dropbox.app/".into(), "/OneDrive.app/".into()]),
+                },
+            ],
+            ..RuleSet::default()
+        };
+        let e = Engine::build(&set).unwrap().0;
+        let d = |app: &ProcessIdentity| {
+            e.decide(
+                &Connection {
+                    app,
+                    helper: None,
+                    direction: Direction::Outgoing,
+                    protocol: 6,
+                    remote_ip: "17.1.1.1".parse().unwrap(),
+                    port: 443,
+                    hostname: None,
+                },
+                0,
+            )
+            .map(|x| x.action)
+        };
+        assert_eq!(d(&bird), Some(Action::Deny), "iCloud Drive paused, even with an allow rule");
+        assert_eq!(d(&dropbox), Some(Action::Deny));
+        assert_eq!(d(&safari), None, "browsing is not touched");
     }
 
     #[test]

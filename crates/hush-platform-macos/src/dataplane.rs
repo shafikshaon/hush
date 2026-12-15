@@ -218,11 +218,9 @@ impl DataPlane {
     }
 
     fn is_own_extension(info: &FlowInfo) -> bool {
-        info.app
-            .identity
-            .code_id
-            .as_ref()
-            .is_some_and(|c| c.team.as_deref() == Some(hush_core::product::TEAM_ID) && &*c.signing_id == hush_core::product::EXTENSION_ID)
+        info.app.identity.code_id.as_ref().is_some_and(|c| {
+            c.team.as_deref() == Some(hush_core::product::TEAM_ID) && matches!(&*c.signing_id, hush_core::product::EXTENSION_ID | "hushd")
+        })
     }
 
     fn decide(&mut self, info: &FlowInfo, now: UnixTime) -> Verdict {
@@ -460,6 +458,12 @@ mod tests {
             Some(hush_core::CodeId { team: Some(hush_core::product::TEAM_ID.into()), signing_id: hush_core::product::EXTENSION_ID.into() });
         assert_eq!(dp.new_flow(&mut f, true, 0), Verdict::Allow, "even fail-closed with no rules");
         assert!(dp.outbox.is_empty(), "not logged");
+        let mut svc = flow(2, 6, "185.199.108.133:443", None);
+        svc.app.identity.code_id = Some(hush_core::CodeId { team: Some(hush_core::product::TEAM_ID.into()), signing_id: "hushd".into() });
+        assert_eq!(dp.new_flow(&mut svc, true, 0), Verdict::Allow, "Hush's own service too");
+        let mut other = flow(3, 6, "185.199.108.133:443", None);
+        other.app.identity.code_id = Some(hush_core::CodeId { team: Some("ABCDE12345".into()), signing_id: "hushd".into() });
+        assert_ne!(dp.new_flow(&mut other, true, 0), Verdict::Allow, "the name alone is not enough");
     }
 
     #[test]

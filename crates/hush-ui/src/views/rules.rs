@@ -79,7 +79,7 @@ pub fn Rules() -> Element {
     let menu = super::menu::use_menu();
     let s = use_store();
     let mut quick = use_signal(|| Quick::All);
-    let mut filter = use_signal(String::new);
+    let mut filter = use_signal(|| super::take_prefill(super::Page::Rules).unwrap_or_default());
     let mut group_filter = use_signal(|| None::<RuleGroupId>);
     let mut editing = use_signal(|| None::<RuleRecord>);
     let mut findings = use_signal(|| None::<Vec<Finding>>);

@@ -44,6 +44,8 @@ pub enum Effect {
     ScanPorts,
     /// Probe these local networks for devices, then call [`Daemon::devices_scanned`].
     SweepDevices(Vec<IpNet>),
+    /// Check the network for a sign-in page and HTTPS interception, then call [`Daemon::network_checked`].
+    CheckNetwork,
 }
 
 /// OS facts the daemon needs, injectable for tests.
@@ -147,6 +149,10 @@ pub struct Daemon {
     budget_exhausted: Vec<usize>,
     budget_usage: Vec<(String, u32, u32)>,
     last_scans: (UnixTime, UnixTime, UnixTime),
+    metered: bool,
+    net_check: Option<hush_dns::probe::NetworkCheck>,
+    net_check_due: Option<UnixTime>,
+    auto_paused: bool,
 }
 
 fn verdict_of(outcome: &FlowOutcome) -> (Verdict, DecidedBy) {
@@ -376,6 +382,10 @@ impl Daemon {
             budget_exhausted: Vec::new(),
             budget_usage: Vec::new(),
             last_scans: (0, 0, 0),
+            metered: false,
+            net_check: None,
+            net_check_due: Some(now + 20),
+            auto_paused: false,
         };
         for info in d.lists.clone() {
             if let Some(parsed) = hush_blocklists::load(&d.lists_dir, &info) {
@@ -426,6 +436,7 @@ impl Daemon {
         rules.extend(crate::guard::lockdown_rules(&self.settings));
         rules.extend(crate::guard::schedule_rules(&self.settings, &self.active_schedules));
         rules.extend(crate::guard::budget_rules(&self.settings, &self.budget_exhausted));
+        rules.extend(crate::guard::metered_rules(self.metered));
         let scheduled = crate::guard::schedule_categories(&self.settings, &self.active_schedules);
         RuleSet {
             rules,
@@ -505,6 +516,19 @@ impl Daemon {
         let kill = crate::guard::kill_switch_active(&self.settings, &sit);
         let before = self.applied;
         let mut out = Vec::new();
+        // Metered networks pause background downloads.
+        let metered = crate::guard::metered_network(&self.settings, &sit, &self.network.local_networks);
+        if metered != self.metered {
+            self.metered = metered;
+            out.extend(self.publish());
+            let network = self.ssid.clone().unwrap_or_else(|| "this network".into());
+            out.extend(self.notice_once(
+                &format!("metered:{metered}:{network}"),
+                now,
+                600,
+                hush_ipc::Notice::Metered { active: metered, network },
+            ));
+        }
         // Schedules starting or ending change the built-in rules.
         let active = crate::guard::active_schedules(&self.settings, now, self.platform.utc_offset);
         if active != self.active_schedules {
@@ -1092,6 +1116,9 @@ impl Daemon {
                     untrusted_network: crate::guard::untrusted_network(&self.settings, &sit),
                     vpn: self.network.tunnel.clone(),
                     lockdown: self.settings.lockdown,
+                    metered: self.metered,
+                    captive: self.net_check.as_ref().is_some_and(|c| c.captive),
+                    intercepted: self.net_check.as_ref().is_some_and(hush_dns::probe::NetworkCheck::intercepting),
                     schedules: self
                         .active_schedules
                         .iter()
@@ -1442,6 +1469,8 @@ impl Daemon {
         let mut out = Vec::new();
         if info.ssid != self.ssid {
             self.ssid = info.ssid.clone();
+            self.net_check = None;
+            self.net_check_due = Some(now + 5);
             out.extend(self.refresh_guard(now));
             let sit = self.situation(now);
             if let Some(ssid) = info.ssid.clone()
@@ -1737,6 +1766,10 @@ impl Daemon {
         let mut republish = self.expire_rules(now);
         let network = (self.platform.network)();
         if network != self.network {
+            if network.local_networks != self.network.local_networks {
+                self.net_check = None;
+                self.net_check_due = Some(now + 5);
+            }
             let tunnel_changed = network.tunnel != self.network.tunnel;
             self.network = network;
             republish = true;
@@ -1755,6 +1788,10 @@ impl Daemon {
         }
         out.extend(self.check_usage(now));
         out.extend(self.daily_backup(now));
+        if self.settings.check_networks && self.net_check_due.is_some_and(|t| now >= t) {
+            self.net_check_due = None;
+            out.push(Effect::CheckNetwork);
+        }
         let (startup, ports, devices) = self.last_scans;
         if now.saturating_sub(startup) >= 60 {
             self.last_scans.0 = now;

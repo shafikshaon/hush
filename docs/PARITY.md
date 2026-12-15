@@ -162,6 +162,14 @@ Status:
 | X.41 | While-you-were-away summary | done | `unlocking_after_a_while_summarises_what_connected` |
 | X.42 | Camera, microphone and screen log | done | `sensor_lines`, `sensors_are_logged_and_flagged_when_locked` |
 | X.43 | Device list and new-device alerts | done | `arp_and_vendors`, `devices_baseline_then_new_ones` |
+| X.44 | Daily self-check with regression alerts | done | `self_check_helpers` |
+| X.45 | Simple view | done | Settings → Sidebar |
+| X.46 | Search everything | done | `finds_everything` |
+| X.47 | HTTPS interception detection | done | `verdicts`, `interception_is_reported_once_a_day`; live check on the owner's network verified 3 of 3 |
+| X.48 | Threat-intelligence list (HaGeZi TIF medium) | done | catalog entry |
+| X.49 | Metered networks (iPhone hotspot detected) | done | `metered_networks_pause_background_downloads`, `hotspots_pause_background_downloads` |
+| X.50 | Captive-portal helper | done | `sign_in_pages_pause_the_kill_switch_until_signed_in` |
+| X.51 | Log export (CSV, JSON) | done | `csv_quotes_what_needs_it` |
 
 ## 3.8 CLI
 

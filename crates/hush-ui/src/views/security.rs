@@ -432,6 +432,7 @@ pub fn Security() -> Element {
             }
         }
         LeakTest {}
+        SelfCheckCard {}
         h2 { "Trusted network apps" }
         div { class: "card small",
             div { class: "muted", "VPN clients and similar tools that need their own DNS and connections. They are exempt from bypass protection and the unencrypted block; your other rules still apply." }
@@ -445,6 +446,99 @@ pub fn Security() -> Element {
                         let _ = s.call(Request::SetSettings(st)).await;
                     }); } }, "Remove" }
                 }
+            }
+        }
+    }
+}
+
+/// Problems found now that were not found last time.
+pub fn regressions(before: &[String], now: &[String]) -> Vec<String> {
+    now.iter().filter(|p| !before.contains(p)).cloned().collect()
+}
+
+/// Blocklists that are on but not updating (an error, or nothing new for 3 days).
+pub fn stale_lists(lists: &[hush_core::BlocklistInfo], now: u64) -> Vec<String> {
+    lists
+        .iter()
+        .filter(|l| l.enabled && l.url.is_some())
+        .filter(|l| l.error.is_some() || l.last_update.is_none_or(|t| now.saturating_sub(t) > 3 * 86_400))
+        .map(|l| format!("Blocklist not updating: {}", l.name))
+        .collect()
+}
+
+/// Runs every check (checkup, leak test, list freshness) and returns the problems.
+pub(crate) async fn self_check(s: &crate::store::Store) -> Vec<String> {
+    let Response::Settings(st) = s.call(Request::GetSettings).await else {
+        return vec!["Hush's background service is not reachable".into()];
+    };
+    let lists = match s.call(Request::ListBlocklists).await {
+        Response::Blocklists(l) => l,
+        _ => Vec::new(),
+    };
+    let (connected, ext) = {
+        let d = s.data();
+        (d.connected, d.status.as_ref().map(|x| x.extension))
+    };
+    let filter_on = super::read_filter_state().await;
+    let proxy_on = super::read_proxy_state(s).await;
+    let facts = tokio::task::spawn_blocking(read_facts).await.unwrap_or_default();
+    let malware_on = lists.iter().any(|l| l.enabled && SAFETY_CATEGORIES.contains(&l.category.as_str()));
+    let mut problems: Vec<String> = checks(&st, connected, ext, filter_on, proxy_on, malware_on, &facts)
+        .into_iter()
+        .filter(|c| c.level == Level::Bad)
+        .map(|c| format!("{}: {}", c.title, c.detail))
+        .collect();
+    let lookup = async |name: &str| {
+        let q = hush_ipc::DnsQuery { since: None, search: Some(name.to_owned()), limit: 5, blocked_only: false };
+        match s.call(Request::QueryDns(q)).await {
+            Response::Dns(r) => r.into_iter().find(|x| x.name.trim_end_matches('.').eq_ignore_ascii_case(name)).map(|x| x.resolver),
+            _ => None,
+        }
+    };
+    for c in crate::leak::run(&st, lookup).await {
+        if let crate::leak::Outcome::Fail(t) = c.outcome {
+            problems.push(format!("{}: {t}", c.name));
+        }
+    }
+    problems.extend(stale_lists(&lists, super::now()));
+    problems
+}
+
+/// Last self-check, with a button to run it now.
+#[component]
+fn SelfCheckCard() -> Element {
+    let s = use_store();
+    let mut prefs = use_signal(crate::prefs::load);
+    let mut running = use_signal(|| false);
+    let p = prefs();
+    rsx! {
+        h2 { "Daily self-check" }
+        div { class: "card small",
+            div { class: "row",
+                div { class: "grow",
+                    div { class: "muted", "Once a day Hush runs this checkup, the leak test and a blocklist check by itself, and notifies you if anything got worse." }
+                    if p.last_self_check == 0 {
+                        div { "Not run yet." }
+                    } else if p.self_check_problems.is_empty() {
+                        div { class: "status-ok", {format!("● All good at {} (UTC).", hush_core::time::format_utc(p.last_self_check))} }
+                    } else {
+                        div { class: "status-bad", {format!("● {} problem(s) at {} (UTC):", p.self_check_problems.len(), hush_core::time::format_utc(p.last_self_check))} }
+                        for x in p.self_check_problems.clone() { div { key: "{x}", "· {x}" } }
+                    }
+                }
+                button { class: "btn", disabled: running(), onclick: move |_| {
+                    let s = s.clone();
+                    running.set(true);
+                    spawn(async move {
+                        let problems = self_check(&s).await;
+                        let mut p = crate::prefs::load();
+                        p.last_self_check = super::now();
+                        p.self_check_problems = problems;
+                        crate::prefs::save(&p);
+                        prefs.set(p);
+                        running.set(false);
+                    });
+                }, if running() { "Checking…" } else { "Run now" } }
             }
         }
     }
@@ -540,6 +634,38 @@ mod tests {
         let c = checks(&Settings::default(), true, Some(ExtensionState::Connected), Some(false), Some(true), true, &facts);
         let fw = c.iter().find(|c| c.title == "Firewall").unwrap();
         assert_eq!((fw.level, fw.fix), (Level::Bad, Some(Fix::EnableFilter)));
+    }
+
+    #[test]
+    fn self_check_helpers() {
+        assert_eq!(regressions(&["a".into()], &["a".into(), "b".into()]), vec!["b".to_owned()]);
+        assert!(regressions(&["a".into()], &[]).is_empty(), "fixed problems are not news");
+        let mut l = hush_blocklists_like("Ads", Some(1_000));
+        assert!(stale_lists(&[l.clone()], 1_000 + 86_400).is_empty());
+        assert_eq!(stale_lists(&[l.clone()], 1_000 + 4 * 86_400).len(), 1, "three days without an update");
+        l.error = Some("timeout".into());
+        assert_eq!(stale_lists(&[l.clone()], 1_001).len(), 1);
+        l.enabled = false;
+        assert!(stale_lists(&[l], 1_001).is_empty(), "off lists do not count");
+    }
+
+    fn hush_blocklists_like(name: &str, last_update: Option<u64>) -> hush_core::BlocklistInfo {
+        hush_core::BlocklistInfo {
+            id: hush_core::ListId(1),
+            name: name.into(),
+            description: String::new(),
+            url: Some("https://example.com/list.txt".into()),
+            format: hush_core::ListFormat::Domains,
+            interval: hush_core::UpdateInterval::Daily,
+            enabled: true,
+            license: String::new(),
+            etag: None,
+            last_modified: None,
+            last_update,
+            entries: 1,
+            error: None,
+            category: "Ads & trackers".into(),
+        }
     }
 
     #[test]

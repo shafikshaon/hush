@@ -121,6 +121,7 @@ enum CoreMsg {
     PortsDone(Vec<hush_ipc::ListeningPort>),
     DevicesDone(Option<String>, Vec<hush_ipc::Device>),
     Sensors(Vec<(String, String)>),
+    NetworkChecked(hush_dns::probe::NetworkCheck),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -382,6 +383,7 @@ fn core_loop(
             }
             CoreMsg::DevicesDone(gateway, devices) => d.devices_scanned(gateway, devices, t),
             CoreMsg::Sensors(list) => d.sensors_changed(list, t),
+            CoreMsg::NetworkChecked(c) => d.network_checked(c, t),
             CoreMsg::Shutdown(done) => {
                 d.flush(t);
                 let _ = done.send(());
@@ -407,7 +409,13 @@ fn core_loop(
                         let _ = tx.send(CoreMsg::ListDone(Box::new(info), result));
                     });
                 }
-                Effect::ScanStartup | Effect::ScanPorts | Effect::SweepDevices(_) if !watch => {}
+                Effect::ScanStartup | Effect::ScanPorts | Effect::SweepDevices(_) | Effect::CheckNetwork if !watch => {}
+                Effect::CheckNetwork => {
+                    let tx = tx.clone();
+                    handle.spawn_blocking(move || {
+                        let _ = tx.send(CoreMsg::NetworkChecked(hush_dns::probe::check_network()));
+                    });
+                }
                 Effect::ScanStartup => {
                     let tx = tx.clone();
                     handle.spawn_blocking(move || {

@@ -89,6 +89,14 @@ pub fn Settings() -> Element {
             } } " show Hush in the Dock (otherwise it lives in the menu bar only)" }
             label { "Login" }
             {open_at_login_control(&mut at_login, note)}
+            label { "Sidebar" }
+            label { input { r#type: "checkbox", checked: prefs().simple_view, onchange: move |e: FormEvent| {
+                let mut p = prefs();
+                p.simple_view = e.checked();
+                crate::prefs::save(&p);
+                if let Some(sv) = try_consume_context::<super::SimpleView>() { let mut sig = sv.0; sig.set(p.simple_view); }
+                prefs.set(p);
+            } } " simple view: Overview, Alerts, Monitor, Network and Settings; the rest under More" }
             label { "Menu bar" }
             label { input { r#type: "checkbox", checked: prefs().menu_bar_activity, onchange: move |e: FormEvent| {
                 let mut p = prefs();
@@ -168,6 +176,7 @@ pub fn Settings() -> Element {
                     GroupMembers::PathContains(p) => format!("everything in …{p}…"),
                     GroupMembers::Keys(k) => format!("{} programs", k.len()),
                     GroupMembers::AppleServices => "macOS's own background services".to_string(),
+                    GroupMembers::PathsContaining(p) => format!("{} kinds of apps", p.len()),
                 }} }
                 if !g.builtin { button { class: "btn tiny", onclick: { let call = call.clone(); move |_| call(Request::DeleteAppGroup(g.group.id)) }, "Delete" } }
             }
@@ -206,6 +215,7 @@ pub fn Settings() -> Element {
             }); } }, "Restore…" }
             button { class: "btn deny", onclick: { let call = call.clone(); move |_| call(Request::ClearHistory) }, "Erase history" }
         }
+        ExportHistory {}
         AutoBackups {}
         BrowserHelper {}
         h2 { "About" }
@@ -285,6 +295,63 @@ fn BrowserHelper() -> Element {
                     button { class: "btn", onclick: move |_| { let _ = std::process::Command::new("/usr/bin/open").args(["-a", "Google Chrome", "chrome://extensions"]).status(); }, "Open Chrome extensions" }
                 }
             }
+        }
+    }
+}
+
+/// Exports the connection or DNS log for a period.
+#[component]
+fn ExportHistory() -> Element {
+    let s = use_store();
+    let menu = super::menu::use_menu();
+    let mut days = use_signal(|| 7u64);
+    let mut kind = use_signal(|| "connections".to_owned());
+    let mut format = use_signal(|| "csv".to_owned());
+    let mut busy = use_signal(|| false);
+    rsx! {
+        h2 { "Export history" }
+        div { class: "card row small",
+            select { onchange: move |e| kind.set(e.value()),
+                option { value: "connections", "Connections" }
+                option { value: "dns", "DNS lookups" }
+            }
+            select { onchange: move |e| days.set(e.value().parse().unwrap_or(7)),
+                option { value: "1", "last 24 hours" }
+                option { value: "7", selected: true, "last 7 days" }
+                option { value: "30", "last 30 days" }
+            }
+            select { onchange: move |e| format.set(e.value()),
+                option { value: "csv", "CSV (spreadsheets)" }
+                option { value: "json", "JSON" }
+            }
+            span { class: "grow muted", "At most 100,000 entries. Times are UTC." }
+            button { class: "btn", disabled: busy(), onclick: move |_| {
+                let s = s.clone();
+                busy.set(true);
+                spawn(async move {
+                    let since = Some(super::now().saturating_sub(days() * 86_400));
+                    let (fmt, k) = (format(), kind());
+                    let text = if k == "dns" {
+                        let q = hush_ipc::DnsQuery { since, search: None, limit: 100_000, blocked_only: false };
+                        match s.call(Request::QueryDns(q)).await {
+                            Response::Dns(r) => Some(if fmt == "json" { serde_json::to_string_pretty(&r).unwrap_or_default() } else { crate::export::dns_csv(&r) }),
+                            _ => None,
+                        }
+                    } else {
+                        let q = hush_ipc::ConnectionQuery { since, limit: 100_000, ..hush_ipc::ConnectionQuery::default() };
+                        match s.call(Request::QueryConnections(q)).await {
+                            Response::Connections(r) => Some(if fmt == "json" { serde_json::to_string_pretty(&r).unwrap_or_default() } else { crate::export::connections_csv(&r) }),
+                            _ => None,
+                        }
+                    };
+                    busy.set(false);
+                    let Some(text) = text else { menu.toast("Could not read the log"); return };
+                    let name = format!("Hush {} {}d.{}", if k == "dns" { "DNS" } else { "connections" }, days(), fmt);
+                    if let Some(f) = rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await {
+                        match f.write(text.as_bytes()).await { Ok(()) => menu.toast("Exported"), Err(e) => menu.toast(e.to_string()) }
+                    }
+                });
+            }, if busy() { "Reading…" } else { "Export…" } }
         }
     }
 }

@@ -2,6 +2,7 @@
 
 pub mod browser;
 pub mod explain;
+pub mod export;
 pub mod leak;
 pub mod netwatch;
 pub mod notify;

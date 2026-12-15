@@ -202,6 +202,53 @@ impl Daemon {
     }
 }
 
+impl Daemon {
+    /// A network check finished: warn about interception; while a sign-in page
+    /// blocks the internet, pause the kill switch and check again until it is gone.
+    pub fn network_checked(&mut self, check: hush_dns::probe::NetworkCheck, now: UnixTime) -> Vec<Effect> {
+        let network = self.ssid.clone().unwrap_or_else(|| "this network".into());
+        let mut out = Vec::new();
+        if check.captive {
+            self.net_check_due = Some(now + 30);
+            let pause = self.settings.captive_helper && self.applied.2;
+            if pause {
+                self.settings.kill_switch_paused_until = Some(now + 300);
+                self.auto_paused = true;
+                if let Err(e) = self.store.put_settings(&self.settings) {
+                    tracing::warn!(%e, "could not save settings");
+                }
+            }
+            out.extend(self.notice_once(
+                &format!("captive:{network}"),
+                now,
+                1800,
+                Notice::CaptivePortal { network: network.clone(), paused_kill_switch: pause },
+            ));
+        } else if self.auto_paused {
+            // Signed in: the kill switch comes back at once.
+            self.auto_paused = false;
+            self.settings.kill_switch_paused_until = None;
+            if let Err(e) = self.store.put_settings(&self.settings) {
+                tracing::warn!(%e, "could not save settings");
+            }
+            // The internet works now; check for interception too.
+            self.net_check_due = Some(now + 5);
+        }
+        if check.intercepting() {
+            out.extend(self.notice_once(
+                &format!("intercept:{network}"),
+                now,
+                86_400,
+                Notice::Interception { network, failures: check.intercepted.clone() },
+            ));
+        }
+        self.net_check = Some(check);
+        out.extend(self.refresh_guard(now));
+        out.push(Effect::Event(Event::Status(Box::new(self.status()))));
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -192,6 +192,48 @@ pub fn Network() -> Element {
 
         Devices {}
 
+        h2 { "Metered networks" }
+        div { class: "card small",
+            div { class: "row",
+                div { class: "grow",
+                    b { "Pause background downloads on metered networks" }
+                    div { class: "muted", "On your iPhone's hotspot (found by itself) or networks you mark: macOS updates, App Store, iCloud Drive and CloudKit sync, Time Machine, and apps like Dropbox, Google Drive, OneDrive, Steam and Adobe wait until you are back." }
+                }
+                input { r#type: "checkbox", checked: st.pause_on_metered, onchange: { let update = update.clone(); move |e: FormEvent| { let on = e.checked(); update(Box::new(move |s| s.pause_on_metered = on)); } } }
+            }
+            if guard.metered { div { class: "status-warn", style: "margin-top:6px", "● Metered now: background downloads are paused." } }
+            for n in st.metered_networks.clone() {
+                div { class: "row", key: "{n}", span { class: "grow", "{n}" }
+                    button { class: "btn tiny", onclick: { let update = update.clone(); let n = n.clone(); move |_| { let n = n.clone(); update(Box::new(move |s| s.metered_networks.retain(|x| *x != n))); } }, "Remove" } }
+            }
+            if let Some(n) = ssid.clone().filter(|n| !st.metered_networks.contains(n)) {
+                button { class: "btn", style: "margin-top:6px", onclick: { let update = update.clone(); move |_| { let n = n.clone(); update(Box::new(move |s| s.metered_networks.push(n))); } }, "Mark {n} as metered" }
+            }
+        }
+
+        h2 { "Network checks" }
+        div { class: "card small",
+            div { class: "row",
+                div { class: "grow",
+                    b { "Check each network I join" }
+                    div { class: "muted", "Looks for a Wi-Fi sign-in page, then checks that apple.com, google.com and cloudflare.com present genuine certificates. If they do not, the network is intercepting encrypted traffic." }
+                }
+                input { r#type: "checkbox", checked: st.check_networks, onchange: { let update = update.clone(); move |e: FormEvent| { let on = e.checked(); update(Box::new(move |s| s.check_networks = on)); } } }
+            }
+            div { class: "row", style: "margin-top:6px",
+                div { class: "grow",
+                    b { "Let sign-in pages through" }
+                    div { class: "muted", "While the kill switch blocks the internet and a hotel or airport sign-in page is found, pause the kill switch until you are online (up to 5 minutes)." }
+                }
+                input { r#type: "checkbox", checked: st.captive_helper, onchange: { let update = update.clone(); move |e: FormEvent| { let on = e.checked(); update(Box::new(move |s| s.captive_helper = on)); } } }
+            }
+            div { class: "muted", style: "margin-top:6px", {match (guard.captive, guard.intercepted) {
+                (true, _) => "● A sign-in page answers on this network.",
+                (_, true) => "● This network intercepts encrypted traffic.",
+                _ => "● Last check: no sign-in page and no interception.",
+            }} }
+        }
+
         h2 { "Away mode" }
         div { class: "card row",
             div { class: "grow", b { "While the screen is locked" } div { class: "muted small", "New connections that no rule allows are blocked silently, so nothing new starts talking while you are away. Needs the Hush app running." } }

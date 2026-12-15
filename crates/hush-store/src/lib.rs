@@ -1024,6 +1024,49 @@ pub fn ensure_builtin_groups(store: &Store) -> Result<()> {
         (1, "System processes", hush_core::GroupMembers::System),
         (2, "Simulator", hush_core::GroupMembers::PathContains("/Library/Developer/CoreSimulator/".into())),
         (3, "macOS services", hush_core::GroupMembers::AppleServices),
+        (
+            4,
+            "Background downloads (macOS)",
+            hush_core::GroupMembers::Keys(
+                [
+                    "com.apple.softwareupdated",
+                    "com.apple.mobileassetd",
+                    "com.apple.appstored",
+                    "com.apple.bird",
+                    "com.apple.cloudd",
+                    "com.apple.backupd",
+                ]
+                .iter()
+                .map(|id| hush_core::ProcessKey::Code(hush_core::CodeId { team: None, signing_id: (*id).into() }))
+                .collect(),
+            ),
+        ),
+        (
+            5,
+            "Background sync and updates (apps)",
+            hush_core::GroupMembers::PathsContaining(
+                [
+                    "/Dropbox.app/",
+                    "/Google Drive.app/",
+                    "/OneDrive.app/",
+                    "/Box.app/",
+                    "/pCloud Drive.app/",
+                    "/MEGAsync.app/",
+                    "/Synology Drive Client.app/",
+                    "/Backblaze",
+                    "/Steam.app/",
+                    "/Steam Helper",
+                    "/Creative Cloud",
+                    "/Adobe Desktop Common/",
+                    "/Microsoft AutoUpdate.app/",
+                    "/GoogleUpdater",
+                    "/Keystone",
+                ]
+                .iter()
+                .map(|p| (*p).into())
+                .collect(),
+            ),
+        ),
     ];
     for (id, name, members) in builtin {
         // Built-in definitions are refreshed on every start so fixes reach existing installs.

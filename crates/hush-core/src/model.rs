@@ -178,6 +178,8 @@ pub enum GroupMembers {
     /// (anything running as a system user), this leaves out third-party daemons
     /// and command-line tools such as curl or ssh.
     AppleServices,
+    /// Every executable whose path contains any of these.
+    PathsContaining(Vec<Box<str>>),
 }
 
 /// Folders of macOS's own background services (all protected by SIP).
@@ -208,6 +210,7 @@ impl AppGroup {
             GroupMembers::PathPrefix(prefix) => p.path.starts_with(&**prefix),
             GroupMembers::PathContains(part) => p.path.contains(&**part),
             GroupMembers::AppleServices => p.is_apple_service(),
+            GroupMembers::PathsContaining(parts) => parts.iter().any(|x| p.path.contains(&**x)),
         }
     }
 }

@@ -123,7 +123,7 @@ const RANGES: [(&str, u64); 6] =
 pub fn Monitor() -> Element {
     let menu = super::menu::use_menu();
     let s = use_store();
-    let mut text = use_signal(String::new);
+    let mut text = use_signal(|| super::take_prefill(super::Page::Monitor).unwrap_or_default());
     let mut by = use_signal(|| GroupBy::App);
     let mut expanded = use_signal(std::collections::BTreeSet::<String>::new);
     let mut selected = use_signal(|| None::<u64>);

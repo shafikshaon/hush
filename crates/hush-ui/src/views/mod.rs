@@ -18,6 +18,7 @@ mod network;
 mod profiles;
 pub(crate) mod reports;
 pub(crate) mod rules;
+mod search;
 mod security;
 mod settings;
 #[cfg(target_os = "macos")]
@@ -337,7 +338,25 @@ pub(crate) fn turn_filter_on(state: FilterState, menu: menu::Menu) {
     });
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// A search a page should start with (set by Search everything).
+#[derive(Clone, Copy)]
+pub(crate) struct Prefill(pub Signal<Option<(Page, String)>>);
+
+/// Takes the prefilled search for `page`, if any.
+pub(crate) fn take_prefill(page: Page) -> Option<String> {
+    let mut p = try_consume_context::<Prefill>()?.0;
+    let (target, text) = p.peek().clone()?;
+    (target == page).then(|| {
+        p.set(None);
+        text
+    })
+}
+
+/// The short sidebar, shared with Settings.
+#[derive(Clone, Copy)]
+pub(crate) struct SimpleView(pub Signal<bool>);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Page {
     Security,
     Monitor,
@@ -353,6 +372,7 @@ pub(crate) enum Page {
     Time,
     Setup,
     About,
+    Search,
 }
 
 /// Work that runs for the life of the app: sounds, alert windows, network changes.
@@ -434,6 +454,33 @@ fn use_background() {
                         }
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                }
+            }
+        });
+    }
+    // Daily self-check: notify only about problems that are new since the last one.
+    {
+        let s = s.clone();
+        use_future(move || {
+            let s = s.clone();
+            async move {
+                tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+                loop {
+                    let prefs = crate::prefs::load();
+                    let wanted =
+                        matches!(s.call(hush_ipc::Request::GetSettings).await, hush_ipc::Response::Settings(st) if st.notifications.tamper);
+                    if now().saturating_sub(prefs.last_self_check) >= 86_400 && s.data().connected {
+                        let problems = security::self_check(&s).await;
+                        let new = security::regressions(&prefs.self_check_problems, &problems);
+                        if wanted && prefs.last_self_check != 0 && !new.is_empty() {
+                            crate::notify::post("hush-selfcheck", &format!("Self-check: {} new problem(s)", new.len()), &new.join(" · "));
+                        }
+                        let mut p = crate::prefs::load();
+                        p.last_self_check = now();
+                        p.self_check_problems = problems;
+                        crate::prefs::save(&p);
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
                 }
             }
         });
@@ -527,6 +574,10 @@ fn App() -> Element {
     });
     let menu = menu::provide();
     why::provide();
+    use_context_provider(|| Prefill(Signal::new(None)));
+    let simple = use_context_provider(|| SimpleView(Signal::new(crate::prefs::load().simple_view)));
+    let mut more = use_signal(|| false);
+    let mut query = use_signal(String::new);
     let filter = use_context_provider(|| FilterState(Signal::new(None)));
     // Firewall state, and tamper alerts: protection that was on and went off.
     {
@@ -631,20 +682,27 @@ fn App() -> Element {
         div { class: "shell",
             nav { class: "sidebar",
                 div { class: "brand", "Hush" }
-                {nav(Page::Security, "Security Checkup", 0)}
-                {nav(Page::Monitor, "Network Monitor", 0)}
+                input { r#type: "search", class: "side-search", placeholder: "Search everything", value: "{query}",
+                    oninput: move |e| { let v = e.value(); let empty = v.trim().is_empty(); query.set(v); if !empty { page.set(Page::Search); } } }
+                {nav(Page::Security, if (simple.0)() { "Overview" } else { "Security Checkup" }, 0)}
                 {nav(Page::Alerts, "Alerts & Review", pending)}
-                {nav(Page::Rules, "Rules", 0)}
-                {nav(Page::Blocklists, "Blocklists", 0)}
-                {nav(Page::Dns, "DNS Protection", 0)}
+                {nav(Page::Monitor, "Network Monitor", 0)}
                 {nav(Page::Network, "Network", 0)}
-                {nav(Page::Threats, "Threat Watch", 0)}
-                {nav(Page::Time, "Time", 0)}
-                {nav(Page::Reports, "Privacy Report", 0)}
-                {nav(Page::Profiles, "Profiles", 0)}
+                if !(simple.0)() || more() {
+                    {nav(Page::Rules, "Rules", 0)}
+                    {nav(Page::Blocklists, "Blocklists", 0)}
+                    {nav(Page::Dns, "DNS Protection", 0)}
+                    {nav(Page::Threats, "Threat Watch", 0)}
+                    {nav(Page::Time, "Time", 0)}
+                    {nav(Page::Reports, "Privacy Report", 0)}
+                    {nav(Page::Profiles, "Profiles", 0)}
+                }
                 {nav(Page::Settings, "Settings", 0)}
-                {nav(Page::Setup, "Setup", usize::from(setup_needed))}
-                {nav(Page::About, "About Hush", usize::from(outdated))}
+                if !(simple.0)() || more() || setup_needed { {nav(Page::Setup, "Setup", usize::from(setup_needed))} }
+                if !(simple.0)() || more() || outdated { {nav(Page::About, "About Hush", usize::from(outdated))} }
+                if (simple.0)() {
+                    button { class: "nav more", onclick: move |_| more.set(!more()), if more() { "Less ▴" } else { "More ▾" } }
+                }
                 div { class: if connected { "conn ok" } else { "conn bad" },
                     if connected { "Connected" } else { "Not connected" }
                 }
@@ -672,6 +730,20 @@ fn App() -> Element {
                     div { class: "banner row",
                         span { class: "grow", {format!("Learning until {}: connections are allowed and recorded for review.", local_clock(t))} }
                         button { class: "btn", onclick: { let s = s.clone(); move |_| set_temporary(&s, true, 0, menu) }, "Stop learning" }
+                    }
+                }
+                if guard.intercepted {
+                    div { class: "banner bad row",
+                        span { class: "grow", b { "This network intercepts encrypted traffic. " } "Well-known sites failed certificate checks: someone may be reading your HTTPS connections. Use your VPN or another network." }
+                    }
+                }
+                if guard.captive {
+                    div { class: "banner row", span { class: "grow", "A Wi-Fi sign-in page is open on this network. Sign in to reach the internet; Hush checks again every 30 seconds." } }
+                }
+                if guard.metered {
+                    div { class: "banner row",
+                        span { class: "grow", "Metered network: background downloads (updates, iCloud, backups, cloud sync) are paused." }
+                        button { class: "btn", onclick: move |_| page.set(Page::Network), "Details" }
                     }
                 }
                 if guard.lockdown {
@@ -712,6 +784,7 @@ fn App() -> Element {
                     Page::Reports => rsx! { reports::Reports {} },
                     Page::Threats => rsx! { threats::Threats {} },
                     Page::Time => rsx! { time::Time {} },
+                    Page::Search => rsx! { search::Search { query: query() } },
                     Page::Profiles => rsx! { profiles::Profiles {} },
                     Page::Settings => rsx! { settings::Settings {} },
                     Page::Setup => setup_view(),

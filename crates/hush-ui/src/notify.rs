@@ -96,6 +96,32 @@ pub fn text(n: &Notice, prefs: &Notifications, reputation: Option<&str>) -> Opti
         Notice::ScheduleStarted(name) if prefs.time => {
             (format!("Schedule \"{name}\" started"), "Its sites are blocked until it ends.".into())
         }
+        Notice::Interception { network, failures } if prefs.threats => (
+            format!("{network} is intercepting encrypted traffic"),
+            format!(
+                "{} could not be verified ({}). Someone on this network may be reading your HTTPS connections. Use your VPN or leave this network.",
+                failures.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>().join(", "),
+                failures.first().map(|(_, e)| e.as_str()).unwrap_or("")
+            ),
+        ),
+        Notice::CaptivePortal { network, paused_kill_switch } if prefs.networks => (
+            format!("Sign-in page on {network}"),
+            if *paused_kill_switch {
+                "The kill switch is paused so you can sign in. It comes back as soon as you are online.".into()
+            } else {
+                "Sign in to the network to reach the internet.".into()
+            },
+        ),
+        Notice::Metered { active, network } if prefs.networks => {
+            if *active {
+                (
+                    format!("Metered network: {network}"),
+                    "Background downloads are paused: macOS updates, iCloud sync, Time Machine, Dropbox and similar.".into(),
+                )
+            } else {
+                ("Background downloads resumed".into(), "You are no longer on a metered network.".into())
+            }
+        }
         Notice::WhileAway(s) if prefs.away_summary => {
             let top: Vec<String> =
                 s.apps.iter().take(3).map(|(n, c, up, _)| format!("{n} ({c} connections, {} MB sent)", up / 1_000_000)).collect();

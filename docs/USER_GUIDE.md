@@ -224,6 +224,22 @@ Security Checkup → **Run leak test** checks three things, using only Hush's ow
 
 The Network page lists the devices on your network, with maker and address. Every 10 minutes Hush sends one tiny packet to each address, up to 1,024 addresses. The first check of a network only learns what is there. After that, each new device triggers a notification.
 
+## Staying healthy
+
+- **Daily self-check:** once a day Hush runs the Security Checkup and the leak test, and checks that blocklists are updating. It notifies you only about problems that were not there the day before. See Security Checkup → Daily self-check, and use **Run now** any time.
+- **Simple view:** Settings → Sidebar shows only Overview, Alerts, Monitor, Network and Settings. The rest is under **More**.
+- **Search everything:** the box at the top of the sidebar finds pages, apps, sites, rules and devices. Choosing an app or site opens the Network Monitor already filtered to it.
+- **Export history:** Settings → Export history saves the connection or DNS log for the last day, week or month, as CSV or JSON.
+
+## On the road
+
+- **Network checks:** each time you join a network, Hush checks two things.
+  - Whether a Wi-Fi sign-in page answers.
+  - Whether apple.com, google.com and cloudflare.com present genuine certificates. If two fail, the network is intercepting encrypted traffic: a red banner and a notification tell you to use your VPN or leave.
+- **Sign-in pages:** while the kill switch blocks the internet and a sign-in page is found, the kill switch pauses until you are online (at most 5 minutes). It comes back by itself.
+- **Metered networks:** on your iPhone hotspot (found automatically) or any network you mark, background downloads wait until you are back. That covers macOS updates, the App Store, iCloud Drive and CloudKit sync, Time Machine, Dropbox, Google Drive, OneDrive, Steam and Adobe.
+- **Threat intelligence:** the HaGeZi Threat Intelligence Feeds list (about 290,000 malware, scam and command-and-control domains) is in the Malware category on the Blocklists page. It is off until you switch it on.
+
 ## Profiles
 
 Rules can belong to a profile; rules without one always apply. Profiles switch automatically by Wi-Fi network (needs Location access for Hush), router, or DNS domain. If no profile matches, the default rules apply.

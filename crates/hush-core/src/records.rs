@@ -507,6 +507,18 @@ pub struct Settings {
     /// Keep a list of devices on your networks.
     #[serde(default = "yes")]
     pub scan_devices: bool,
+    /// Pause big background traffic (updates, cloud sync, backups) on metered networks.
+    #[serde(default = "yes")]
+    pub pause_on_metered: bool,
+    /// Wi-Fi networks to treat as metered (iPhone hotspots are detected without this).
+    #[serde(default)]
+    pub metered_networks: Vec<String>,
+    /// On joining a network, check for sign-in pages and HTTPS interception.
+    #[serde(default = "yes")]
+    pub check_networks: bool,
+    /// Pause the kill switch by itself while a Wi-Fi sign-in page is open.
+    #[serde(default = "yes")]
+    pub captive_helper: bool,
 }
 
 fn yes() -> bool {
@@ -653,6 +665,10 @@ impl Default for Settings {
             block_scanners: true,
             record_sensors: true,
             scan_devices: true,
+            pause_on_metered: true,
+            metered_networks: Vec::new(),
+            check_networks: true,
+            captive_helper: true,
         }
     }
 }

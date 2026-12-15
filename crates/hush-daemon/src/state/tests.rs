@@ -1013,3 +1013,50 @@ fn lockdown_is_a_builtin_rule() {
     set(d, 2, |s| s.lockdown = false);
     assert!(!d.rule_set().rules.iter().any(|r| r.id.0 == crate::guard::ids::LOCK_DENY));
 }
+
+#[test]
+fn sign_in_pages_pause_the_kill_switch_until_signed_in() {
+    let mut r = rig();
+    let d = &mut r.d;
+    set(d, 100, |s| s.kill_switch = hush_core::KillSwitch::Always);
+    assert!(d.applied.2, "kill switch active: no VPN");
+    let captive = hush_dns::probe::NetworkCheck { captive: true, ..Default::default() };
+    let n = notices(&d.network_checked(captive.clone(), 200));
+    assert!(n.iter().any(|x| matches!(x, hush_ipc::Notice::CaptivePortal { paused_kill_switch: true, .. })), "{n:?}");
+    assert!(!d.applied.2, "paused for the sign-in page");
+    assert_eq!(d.net_check_due, Some(230), "checked again soon");
+    d.network_checked(hush_dns::probe::NetworkCheck { verified: 3, ..Default::default() }, 260);
+    assert!(d.applied.2, "back on once signed in");
+    assert_eq!(d.settings().kill_switch_paused_until, None);
+}
+
+#[test]
+fn interception_is_reported_once_a_day() {
+    let mut r = rig();
+    let d = &mut r.d;
+    d.ssid = Some("Hotel".into());
+    let bad = hush_dns::probe::NetworkCheck {
+        intercepted: vec![("www.apple.com".into(), "UnknownIssuer".into()), ("www.google.com".into(), "UnknownIssuer".into())],
+        verified: 1,
+        ..Default::default()
+    };
+    let n = notices(&d.network_checked(bad.clone(), 10));
+    assert!(matches!(&n[..], [hush_ipc::Notice::Interception { network, .. }] if network == "Hotel"));
+    let Response::Status(st) = d.handle_request(Request::Status, 11).0 else { panic!() };
+    assert!(st.guard.intercepted);
+    assert!(notices(&d.network_checked(bad, 20)).is_empty());
+}
+
+#[test]
+fn hotspots_pause_background_downloads() {
+    let mut r = rig();
+    let d = &mut r.d;
+    d.network.local_networks = vec!["172.20.10.0/28".parse().unwrap()];
+    let out = d.refresh_guard(10);
+    assert!(notices(&out).iter().any(|n| matches!(n, hush_ipc::Notice::Metered { active: true, .. })));
+    assert!(d.rule_set().rules.iter().any(|r| r.id.0 == crate::guard::ids::METERED_APPLE));
+    d.network.local_networks = vec!["192.168.1.0/24".parse().unwrap()];
+    d.refresh_guard(20);
+    assert!(!d.rule_set().rules.iter().any(|r| r.id.0 == crate::guard::ids::METERED_APPLE));
+    assert!(d.app_groups.iter().any(|g| g.group.id == crate::guard::BACKGROUND_APPS_GROUP));
+}

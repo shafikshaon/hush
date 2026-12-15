@@ -200,6 +200,11 @@ impl Engine {
             match &g.members {
                 GroupMembers::System => e.system_groups.push(g.id),
                 GroupMembers::AppleServices => e.apple_groups.push(g.id),
+                GroupMembers::PathsContaining(parts) => {
+                    for p in parts {
+                        e.prefix_groups.push((p.clone(), g.id, true));
+                    }
+                }
                 GroupMembers::PathPrefix(p) => e.prefix_groups.push((p.clone(), g.id, false)),
                 GroupMembers::PathContains(p) => e.prefix_groups.push((p.clone(), g.id, true)),
                 GroupMembers::Keys(keys) => {

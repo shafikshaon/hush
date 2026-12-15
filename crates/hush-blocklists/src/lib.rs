@@ -406,6 +406,15 @@ pub fn catalog() -> Vec<BlocklistInfo> {
             "See \"Usage & licensing\" at https://phishing.army",
         ),
         entry(
+            "Malware",
+            "HaGeZi Threat Intelligence Feeds (medium)",
+            "Malware, command-and-control, cryptojacking, scam and phishing domains gathered from many threat feeds. About 290,000 entries.",
+            "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt",
+            ListFormat::Domains,
+            false,
+            "GPL-3.0 (https://github.com/hagezi/dns-blocklists); downloaded, not bundled",
+        ),
+        entry(
             "New domains",
             "Newly registered domains (last 7 days)",
             "Domains registered in the past week. Scams and malware use them before other lists catch up. Large list; may block brand-new legitimate sites.",

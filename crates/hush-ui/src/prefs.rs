@@ -13,11 +13,24 @@ pub struct AppPrefs {
     pub last_weekly_report: u64,
     /// Show live activity in the menu bar icon.
     pub menu_bar_activity: bool,
+    /// When the daily self-check last ran.
+    pub last_self_check: u64,
+    /// Problems the last self-check found.
+    pub self_check_problems: Vec<String>,
+    /// A short sidebar; the other pages under "More".
+    pub simple_view: bool,
 }
 
 impl Default for AppPrefs {
     fn default() -> Self {
-        AppPrefs { show_in_dock: true, last_weekly_report: 0, menu_bar_activity: true }
+        AppPrefs {
+            show_in_dock: true,
+            last_weekly_report: 0,
+            menu_bar_activity: true,
+            last_self_check: 0,
+            self_check_problems: Vec::new(),
+            simple_view: false,
+        }
     }
 }
 

@@ -326,6 +326,15 @@ pub struct GuardState {
     /// Names of schedules blocking now.
     #[serde(default)]
     pub schedules: Vec<String>,
+    /// The network is metered and background downloads are paused.
+    #[serde(default)]
+    pub metered: bool,
+    /// A Wi-Fi sign-in page answers instead of the internet.
+    #[serde(default)]
+    pub captive: bool,
+    /// The network intercepts HTTPS.
+    #[serde(default)]
+    pub intercepted: bool,
 }
 
 /// A program set to run at startup.
@@ -554,6 +563,27 @@ pub enum Notice {
     ScheduleStarted(String),
     /// Summary of what connected while the screen was locked.
     WhileAway(AwaySummary),
+    /// The network intercepts encrypted (HTTPS) connections.
+    Interception {
+        /// Network name.
+        network: String,
+        /// Sites that failed, with why.
+        failures: Vec<(String, String)>,
+    },
+    /// A Wi-Fi sign-in page was found.
+    CaptivePortal {
+        /// Network name.
+        network: String,
+        /// The kill switch was paused so you can sign in.
+        paused_kill_switch: bool,
+    },
+    /// Background downloads paused or resumed for a metered network.
+    Metered {
+        /// Paused (true) or resumed.
+        active: bool,
+        /// Network name.
+        network: String,
+    },
 }
 
 /// How a connection was decided.

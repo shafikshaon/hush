@@ -21,6 +21,7 @@ use tokio::net::{TcpStream, UdpSocket};
 use tokio_rustls::client::TlsStream;
 
 pub mod policy;
+pub mod probe;
 mod route;
 pub use route::{Route, SplitDomain, route};
 
